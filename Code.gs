@@ -29,12 +29,28 @@ function getScriptProp(key, required = true) {
   return String(value || '').trim();
 }
 
-function getAdminEmail() {
-  return (getScriptProp('ADMIN_EMAIL', false) || CONFIG.ADMIN_EMAIL).toLowerCase();
+function getAdminEmails() {
+  const raw = getScriptProp('ADMIN_EMAIL', false) || CONFIG.ADMIN_EMAIL;
+  return String(raw || '')
+    .split(',')
+    .map(email => email.trim().toLowerCase())
+    .filter(Boolean);
 }
 
 function getCsEmail() {
   return (getScriptProp('CS_EMAIL', false) || CONFIG.CS_EMAIL).toLowerCase();
+}
+
+/**
+ * Mencegah Google Sheets Formula Injection dengan menambahkan awalan kutip tunggal (')
+ * jika nilai teks dimulai dengan '=', '+', '-', atau '@'.
+ */
+function sanitizeSheetCell(value) {
+  const str = String(value === null || value === undefined ? '' : value);
+  if (/^[=+\-@]/.test(str)) {
+    return "'" + str;
+  }
+  return str;
 }
 
 function jsonResponse(data) {
@@ -108,7 +124,7 @@ function verifyGoogleToken(idToken) {
 
 function requireAdmin(idToken) {
   const verifiedUser = verifyGoogleToken(idToken);
-  if (verifiedUser.email !== getAdminEmail()) {
+  if (getAdminEmails().indexOf(verifiedUser.email) === -1) {
     const err = new Error('Unauthorized. Anda bukan Administrator.');
     err.code = 'UNAUTHORIZED';
     throw err;
@@ -253,6 +269,7 @@ function doGet(e) {
       for (let i = tanggunganData.length - 1; i > 0; i--) {
         if (tanggunganData[i][0] || tanggunganData[i][1]) {
           tanggungan.push({
+            rowIndex: i + 1,
             nim: String(tanggunganData[i][0] || '').trim(),
             barang: String(tanggunganData[i][1] || '').trim()
           });
@@ -300,7 +317,10 @@ function doPost(e) {
     else if (action === 'submit_cs_ticket') return handleCSTicket(data);
     else if (action === 'admin_action') return handleAdminAction(data);
     else if (action === 'add_tanggungan') return handleAddTanggungan(data);
-    else if (action === 'resolve_cs_ticket') return handleResolveCSTicket(data);
+    else if (action === 'delete_tanggungan') return handleDeleteTanggungan(data);
+    else if (action === 'resolve_cs_ticket' || action === 'resolve_and_register_cs') return handleResolveCSTicket(data);
+    else if (action === 'import_mahasiswa') return handleImportMahasiswa(data);
+    else if (action === 'unbind_nim') return handleUnbindNim(data);
     else if (action === 'ai_input') return handleAIInput(data);
     else throw new Error('Invalid action parameter.');
   } catch (error) {
@@ -390,7 +410,7 @@ function handleStudentSubmission(data) {
       if (!headerD) {
         sheetMahasiswa.getRange(1, 4).setValue('Email_Terikat');
       }
-      sheetMahasiswa.getRange(targetRow.rowIndex, 4).setValue(verifiedEmail);
+      sheetMahasiswa.getRange(targetRow.rowIndex, 4).setValue(sanitizeSheetCell(verifiedEmail));
       SpreadsheetApp.flush();
     }
 
@@ -461,7 +481,14 @@ function handleStudentSubmission(data) {
     const finalStatus = adaTanggungan ? 'Pending' : 'Approved';
 
     // 4. Simpan ke Database MENGGUNAKAN DATA VALID & EMAIL TERVERIFIKASI
-    sheetPengajuan.appendRow([now, verifiedEmail, targetRow.nama, nim, targetRow.prodi, finalStatus]);
+    sheetPengajuan.appendRow([
+      now,
+      sanitizeSheetCell(verifiedEmail),
+      sanitizeSheetCell(targetRow.nama),
+      sanitizeSheetCell(nim),
+      sanitizeSheetCell(targetRow.prodi),
+      finalStatus
+    ]);
     SpreadsheetApp.flush();
     const rowIndex = sheetPengajuan.getLastRow();
 
@@ -522,7 +549,15 @@ function handleCSTicket(data) {
     }
 
     const now = new Date();
-    sheetCS.appendRow([now, verifiedEmail, nim, nama, prodi, pesan, 'Open']);
+    sheetCS.appendRow([
+      now,
+      sanitizeSheetCell(verifiedEmail),
+      sanitizeSheetCell(nim),
+      sanitizeSheetCell(nama),
+      sanitizeSheetCell(prodi),
+      sanitizeSheetCell(pesan),
+      'Open'
+    ]);
     SpreadsheetApp.flush();
 
     const waktuStr = Utilities.formatDate(now, CONFIG.TIMEZONE, 'dd/MM/yyyy HH:mm:ss');
@@ -607,7 +642,7 @@ function handleAddTanggungan(data) {
     const sheet = SpreadsheetApp.openById(getScriptProp('SPREADSHEET_ID')).getSheetByName(SHEET_TANGGUNGAN);
     if (!sheet) throw new Error("Sheet 'Master Tanggungan' belum dibuat.");
 
-    sheet.appendRow([nim, barang]);
+    sheet.appendRow([sanitizeSheetCell(nim), sanitizeSheetCell(barang)]);
     SpreadsheetApp.flush();
     return jsonResponse({ status: 'success', message: `Tanggungan untuk NIM ${nim} berhasil ditambahkan.` });
   } finally {
@@ -615,6 +650,64 @@ function handleAddTanggungan(data) {
   }
 }
 
+function handleDeleteTanggungan(data) {
+  requireAdmin(data.idToken);
+
+  const nim = String(data.nim || '').trim();
+  const barang = String(data.barang || '').trim();
+  const rowIndex = Number(data.rowIndex);
+
+  if (!nim && !barang && (!rowIndex || rowIndex < 2)) {
+    throw new Error('Parameter tanggungan yang akan dihapus tidak valid.');
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sheet = SpreadsheetApp.openById(getScriptProp('SPREADSHEET_ID')).getSheetByName(SHEET_TANGGUNGAN);
+    if (!sheet) throw new Error("Sheet 'Master Tanggungan' belum dibuat.");
+
+    const lastRow = sheet.getLastRow();
+    let deleted = false;
+
+    if (rowIndex >= 2 && rowIndex <= lastRow) {
+      const targetVals = sheet.getRange(rowIndex, 1, 1, 2).getValues()[0];
+      const rowNim = String(targetVals[0] || '').trim();
+      const rowBarang = String(targetVals[1] || '').trim();
+      if (rowNim === nim && rowBarang === barang) {
+        sheet.deleteRow(rowIndex);
+        deleted = true;
+      }
+    }
+
+    if (!deleted) {
+      const allData = sheet.getDataRange().getValues();
+      for (let i = allData.length - 1; i >= 1; i--) {
+        if (String(allData[i][0] || '').trim() === nim && String(allData[i][1] || '').trim() === barang) {
+          sheet.deleteRow(i + 1);
+          deleted = true;
+          break;
+        }
+      }
+    }
+
+    if (!deleted) {
+      throw new Error('Data tanggungan tidak ditemukan atau sudah dihapus.');
+    }
+
+    SpreadsheetApp.flush();
+    return jsonResponse({ status: 'success', message: `Tanggungan (${nim} - ${barang}) berhasil dilunasi & dihapus.` });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * OTOMATISASI 1-KLIK TIKET CS:
+ * 1. Daftarkan pelapor ke Master Mahasiswa (jika NIM belum ada) + ikat Email_Terikat jika email belum terikat NIM lain
+ * 2. Ubah status tiket di Tiket_CS menjadi Resolved
+ * 3. Kirim email notifikasi ke mahasiswa pelapor
+ */
 function handleResolveCSTicket(data) {
   requireAdmin(data.idToken);
 
@@ -626,15 +719,212 @@ function handleResolveCSTicket(data) {
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
-    const sheet = SpreadsheetApp.openById(getScriptProp('SPREADSHEET_ID')).getSheetByName(SHEET_TIKET_CS);
-    if (!sheet) throw new Error("Sheet 'Tiket_CS' belum ada.");
-    if (rowIndex > sheet.getLastRow()) {
+    const ss = SpreadsheetApp.openById(getScriptProp('SPREADSHEET_ID'));
+    const sheetCs = ss.getSheetByName(SHEET_TIKET_CS);
+    const sheetMahasiswa = ss.getSheetByName(SHEET_MAHASISWA);
+
+    if (!sheetCs) throw new Error("Sheet 'Tiket_CS' belum ada.");
+    if (!sheetMahasiswa) throw new Error("Sheet 'Master Mahasiswa' belum dibuat.");
+    if (rowIndex > sheetCs.getLastRow()) {
       throw new Error('Baris tiket CS tidak ditemukan.');
     }
 
-    sheet.getRange(rowIndex, 7).setValue('Resolved');
+    const ticketRow = sheetCs.getRange(rowIndex, 1, 1, 7).getValues()[0];
+    const cleanEmail = String(ticketRow[1] || '').trim().toLowerCase();
+    const cleanNim = String(ticketRow[2] || '').trim();
+    const cleanNama = String(ticketRow[3] || '').trim();
+    const cleanProdi = String(ticketRow[4] || '').trim();
+
+    if (!isValidNim(cleanNim) || !cleanNama || !cleanProdi) {
+      throw new Error('Data NIM, Nama, atau Prodi pada tiket CS tidak lengkap.');
+    }
+
+    // Pastikan header kolom D adalah Email_Terikat jika kosong
+    const headerD = String(sheetMahasiswa.getRange(1, 4).getValue() || '').trim();
+    if (!headerD) {
+      sheetMahasiswa.getRange(1, 4).setValue('Email_Terikat');
+    }
+
+    const { boundNimForEmail, targetRow } = analyzeMasterMahasiswa(sheetMahasiswa, cleanNim, cleanEmail);
+    let registrationNote = '';
+
+    if (!targetRow) {
+      const bindEmailValue = (cleanEmail && (!boundNimForEmail || boundNimForEmail === cleanNim)) ? cleanEmail : '';
+      sheetMahasiswa.appendRow([
+        sanitizeSheetCell(cleanNim),
+        sanitizeSheetCell(cleanNama),
+        sanitizeSheetCell(cleanProdi),
+        sanitizeSheetCell(bindEmailValue)
+      ]);
+      registrationNote = bindEmailValue
+        ? `NIM ${cleanNim} didaftarkan ke Master Mahasiswa & diikat ke ${bindEmailValue}.`
+        : `NIM ${cleanNim} didaftarkan ke Master Mahasiswa (email tidak diikat karena sudah terikat ke NIM ${boundNimForEmail}).`;
+    } else if (!targetRow.boundEmail && cleanEmail && (!boundNimForEmail || boundNimForEmail === cleanNim)) {
+      sheetMahasiswa.getRange(targetRow.rowIndex, 4).setValue(sanitizeSheetCell(cleanEmail));
+      registrationNote = `NIM ${cleanNim} sudah ada dan kini diikat ke ${cleanEmail}.`;
+    } else {
+      registrationNote = `NIM ${cleanNim} sudah terdaftar di Master Mahasiswa.`;
+    }
+
+    sheetCs.getRange(rowIndex, 7).setValue('Resolved');
     SpreadsheetApp.flush();
-    return jsonResponse({ status: 'success', message: 'Tiket CS berhasil ditandai sebagai Resolved.' });
+
+    if (cleanEmail) {
+      const subject = `Pendaftaran NIM ${cleanNim} Disetujui - Portal Surat Bebas Kurikuratorium FPMIPA`;
+      const body =
+        `Halo ${cleanNama},\n\n` +
+        `Pengaduan Anda terkait NIM tidak terdaftar telah diproses oleh Admin Kurikuratorium FPMIPA.\n` +
+        `NIM Anda (${cleanNim} - ${cleanProdi}) kini telah berhasil didaftarkan ke database akademik.\n\n` +
+        `Anda sudah dapat login kembali menggunakan akun @upi.edu Anda dan mengajukan Surat Bebas Kurikuratorium melalui portal web.\n\n` +
+        `Terima kasih.`;
+      MailApp.sendEmail({
+        to: cleanEmail,
+        subject: subject,
+        body: body
+      });
+    }
+
+    return jsonResponse({
+      status: 'success',
+      message: `Tiket CS diselesaikan! ${registrationNote} Email notifikasi telah dikirim ke ${cleanEmail || 'mahasiswa'}.`
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * IMPORT MASSAL MAHASISWA (CSV / Copy-Paste Excel Tab-Separated)
+ */
+function handleImportMahasiswa(data) {
+  requireAdmin(data.idToken);
+
+  const rawText = String(data.rawText || '').trim();
+  if (!rawText) {
+    throw new Error('Data mahasiswa tidak boleh kosong.');
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sheetMahasiswa = SpreadsheetApp.openById(getScriptProp('SPREADSHEET_ID')).getSheetByName(SHEET_MAHASISWA);
+    if (!sheetMahasiswa) throw new Error("Sheet 'Master Mahasiswa' belum dibuat.");
+
+    const headerD = String(sheetMahasiswa.getRange(1, 4).getValue() || '').trim();
+    if (!headerD) {
+      sheetMahasiswa.getRange(1, 4).setValue('Email_Terikat');
+    }
+
+    const existingData = sheetMahasiswa.getDataRange().getValues();
+    const existingNims = {};
+    for (let i = 1; i < existingData.length; i++) {
+      const rowNim = String(existingData[i][0] || '').trim();
+      if (rowNim) existingNims[rowNim] = true;
+    }
+
+    const lines = rawText.split(/\r?\n/);
+    const newRows = [];
+    let duplicateCount = 0;
+    let invalidCount = 0;
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+
+      const parts = line.indexOf('\t') !== -1 ? line.split('\t') : line.split(',');
+      const nim = String(parts[0] || '').trim();
+      const nama = String(parts[1] || '').trim();
+      const prodi = String(parts.slice(2).join(',') || '').trim();
+
+      // Lewati baris header jika ada (mis. "NIM,Nama,Prodi")
+      if (i === 0 && nim.toLowerCase() === 'nim') continue;
+
+      if (!isValidNim(nim) || !nama || !prodi) {
+        invalidCount++;
+        continue;
+      }
+
+      if (existingNims[nim]) {
+        duplicateCount++;
+        continue;
+      }
+
+      existingNims[nim] = true;
+      newRows.push([
+        sanitizeSheetCell(nim),
+        sanitizeSheetCell(nama),
+        sanitizeSheetCell(prodi),
+        ''
+      ]);
+    }
+
+    if (newRows.length > 0) {
+      const startRow = sheetMahasiswa.getLastRow() + 1;
+      sheetMahasiswa.getRange(startRow, 1, newRows.length, 4).setValues(newRows);
+      SpreadsheetApp.flush();
+    }
+
+    return jsonResponse({
+      status: 'success',
+      data: {
+        inserted: newRows.length,
+        duplicates: duplicateCount,
+        invalid: invalidCount
+      },
+      message: `Import selesai: ${newRows.length} mahasiswa ditambahkan, ${duplicateCount} duplikat dilewati, ${invalidCount} baris tidak valid.`
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * RESET IKATAN EMAIL NIM (Mengosongkan kolom Email_Terikat)
+ */
+function handleUnbindNim(data) {
+  requireAdmin(data.idToken);
+
+  const nim = String(data.nim || '').trim();
+  if (!isValidNim(nim)) {
+    throw new Error('Format NIM tidak valid. Gunakan angka saja.');
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sheetMahasiswa = SpreadsheetApp.openById(getScriptProp('SPREADSHEET_ID')).getSheetByName(SHEET_MAHASISWA);
+    if (!sheetMahasiswa) throw new Error("Sheet 'Master Mahasiswa' belum dibuat.");
+
+    const mhsData = sheetMahasiswa.getDataRange().getValues();
+    let foundRowIndex = -1;
+    let prevEmail = '';
+
+    for (let i = 1; i < mhsData.length; i++) {
+      if (String(mhsData[i][0] || '').trim() === nim) {
+        foundRowIndex = i + 1;
+        prevEmail = String(mhsData[i][3] || '').trim();
+        break;
+      }
+    }
+
+    if (foundRowIndex === -1) {
+      throw new Error(`NIM ${nim} tidak ditemukan di Master Mahasiswa.`);
+    }
+
+    if (!prevEmail) {
+      return jsonResponse({
+        status: 'success',
+        message: `NIM ${nim} memang belum terikat dengan email mana pun.`
+      });
+    }
+
+    sheetMahasiswa.getRange(foundRowIndex, 4).setValue('');
+    SpreadsheetApp.flush();
+
+    return jsonResponse({
+      status: 'success',
+      message: `Ikatan email (${prevEmail}) untuk NIM ${nim} berhasil direset.`
+    });
   } finally {
     lock.releaseLock();
   }
@@ -710,7 +1000,10 @@ function handleAIInput(data) {
   let insertedCount = 0;
   extractedData.forEach(item => {
     if (item && item.nim && item.nama_barang) {
-      sheet.appendRow([String(item.nim).trim(), String(item.nama_barang).trim()]);
+      sheet.appendRow([
+        sanitizeSheetCell(String(item.nim).trim()),
+        sanitizeSheetCell(String(item.nama_barang).trim())
+      ]);
       insertedCount++;
     }
   });

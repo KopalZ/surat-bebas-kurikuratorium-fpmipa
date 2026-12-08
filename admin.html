@@ -81,6 +81,7 @@
                                 <tr>
                                     <th>NIM</th>
                                     <th>Nama Barang</th>
+                                    <th>Aksi</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -142,6 +143,32 @@
                                 <!-- Data tiket CS akan masuk sini -->
                             </tbody>
                         </table>
+                    </div>
+                </div>
+
+                <!-- Manajemen Mahasiswa (Import Massal & Reset Ikatan NIM) -->
+                <div class="card mahasiswa-card animate-on-scroll">
+                    <h3>👥 Manajemen Mahasiswa (Import & Reset Ikatan NIM)</h3>
+                    <div class="mahasiswa-tools-grid">
+                        <div>
+                            <p class="text-sm">Paste data dari Excel (Tab) atau CSV dengan format: <code>NIM, Nama, Prodi</code> (satu mahasiswa per baris). NIM yang sudah ada otomatis dilewati.</p>
+                            <textarea id="importMahasiswaText" placeholder="Contoh:&#10;2201234, Budi Santoso, Ilmu Komputer&#10;2205678, Siti Aminah, Pendidikan Matematika"></textarea>
+                            <p id="importPreview" class="text-sm" style="margin-bottom: 0.75rem;">0 baris valid siap diimpor</p>
+                            <button id="btnImportMahasiswa" class="btn-primary">
+                                <span class="btn-text-content">Import Mahasiswa</span>
+                                <span class="loader hidden" id="importLoader"></span>
+                            </button>
+                            <div id="importAlert" class="alert hidden"></div>
+                        </div>
+
+                        <div>
+                            <p class="text-sm">Reset ikatan email (<code>Email_Terikat</code>) pada NIM tertentu jika mahasiswa salah akun atau perlu melakukan klaim ulang.</p>
+                            <div class="manual-input-group" style="margin-bottom: 0;">
+                                <input type="text" id="unbindNimInput" placeholder="Masukkan NIM (angka)">
+                                <button id="btnUnbindNim" class="btn-secondary">Reset Ikatan</button>
+                            </div>
+                            <div id="unbindAlert" class="alert hidden"></div>
+                        </div>
                     </div>
                 </div>
             </div>

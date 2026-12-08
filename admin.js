@@ -2,7 +2,7 @@
 const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyVhhN-cxpHcjNG-YLRvRXkfGtFQe6xMDmyLCl1nO-V5y-Q53Mj-nMPrE5kKwDBLhSu/exec';
 const ALLOWED_DOMAIN = 'upi.edu';
 
-let adminData = null; // { email, name, idToken }
+let adminData = null; // { email, name, idToken, exp }
 let statusChartInstance = null;
 
 // DOM Elements
@@ -26,7 +26,19 @@ const manualNim = document.getElementById('manualNim');
 const manualBarang = document.getElementById('manualBarang');
 const btnTambahManual = document.getElementById('btnTambahManual');
 const tbodyTanggungan = document.querySelector('#tanggunganTable tbody');
+
+// CS Tickets Elements
 const tbodyCsTickets = document.querySelector('#csTicketTable tbody');
+
+// Mahasiswa Import & Unbind Elements
+const importMahasiswaText = document.getElementById('importMahasiswaText');
+const importPreview = document.getElementById('importPreview');
+const btnImportMahasiswa = document.getElementById('btnImportMahasiswa');
+const importLoader = document.getElementById('importLoader');
+const importAlert = document.getElementById('importAlert');
+const unbindNimInput = document.getElementById('unbindNimInput');
+const btnUnbindNim = document.getElementById('btnUnbindNim');
+const unbindAlert = document.getElementById('unbindAlert');
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -35,6 +47,35 @@ function escapeHtml(value) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
+}
+
+function isTokenExpired(token) {
+    try {
+        const payload = decodeJwtResponse(token);
+        if (!payload.exp) return true;
+        return Number(payload.exp) * 1000 <= Date.now();
+    } catch (e) {
+        return true;
+    }
+}
+
+function ensureValidAdminSession() {
+    if (!adminData || !adminData.idToken) {
+        forceAdminLogout('Sesi login tidak ditemukan. Silakan login kembali.');
+        return false;
+    }
+    if (isTokenExpired(adminData.idToken)) {
+        forceAdminLogout('Sesi login Google Anda telah kedaluwarsa. Silakan login ulang.');
+        return false;
+    }
+    return true;
+}
+
+function isAuthErrorResponse(result) {
+    if (!result) return false;
+    if (result.status === 'auth_error') return true;
+    const msg = String(result.message || '').toLowerCase();
+    return msg.includes('kedaluwarsa') || msg.includes('token autentikasi') || msg.includes('token tidak valid');
 }
 
 // Scroll Animation
@@ -69,7 +110,8 @@ function handleAdminCredentialResponse(response) {
         adminData = {
             email: email,
             name: payload.name || '',
-            idToken: response.credential
+            idToken: response.credential,
+            exp: payload.exp
         };
 
         // Tampilkan UI Admin
@@ -125,7 +167,7 @@ document.getElementById('logoutBtn').addEventListener('click', () => forceAdminL
 
 // === FETCH DATA (GET) ===
 async function fetchDashboardData() {
-    if (!adminData) return;
+    if (!ensureValidAdminSession()) return;
 
     tableLoader.classList.remove('hidden');
     tableBody.innerHTML = '';
@@ -139,7 +181,7 @@ async function fetchDashboardData() {
         const response = await fetch(`${APPS_SCRIPT_URL}?${params.toString()}`);
         const result = await response.json();
 
-        if (result.status === 'auth_error') {
+        if (isAuthErrorResponse(result)) {
             forceAdminLogout(result.message);
             return;
         }
@@ -241,12 +283,28 @@ function renderTable(submissions) {
 function renderTanggunganTable(tanggunganList) {
     tbodyTanggungan.innerHTML = '';
     if (!tanggunganList || tanggunganList.length === 0) {
-        tbodyTanggungan.innerHTML = '<tr><td colspan="2" style="text-align:center">Data kosong. Tidak ada tanggungan.</td></tr>';
+        tbodyTanggungan.innerHTML = '<tr><td colspan="3" style="text-align:center">Data kosong. Tidak ada tanggungan.</td></tr>';
         return;
     }
     tanggunganList.forEach(t => {
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td>${escapeHtml(t.nim)}</td><td>${escapeHtml(t.barang)}</td>`;
+
+        const tdNim = document.createElement('td');
+        tdNim.textContent = t.nim;
+
+        const tdBarang = document.createElement('td');
+        tdBarang.textContent = t.barang;
+
+        const tdAksi = document.createElement('td');
+        const btnDelete = document.createElement('button');
+        btnDelete.className = 'btn-sm btn-reject';
+        btnDelete.textContent = 'Lunasi / Hapus';
+        btnDelete.addEventListener('click', () => handleDeleteTanggungan(t.rowIndex, t.nim, t.barang));
+        tdAksi.appendChild(btnDelete);
+
+        tr.appendChild(tdNim);
+        tr.appendChild(tdBarang);
+        tr.appendChild(tdAksi);
         tbodyTanggungan.appendChild(tr);
     });
 }
@@ -269,7 +327,7 @@ function renderCsTicketTable(tickets) {
         const safeRowIndex = Number(ticket.rowIndex);
 
         const actionHtml = isOpen
-            ? `<button class="btn-sm btn-approve" onclick="handleResolveCs(${safeRowIndex})">Selesai (Resolve)</button>`
+            ? `<button class="btn-sm btn-approve" onclick="handleResolveCs(${safeRowIndex})">Daftarkan &amp; Selesaikan</button>`
             : '-';
 
         tr.innerHTML = `
@@ -286,46 +344,9 @@ function renderCsTicketTable(tickets) {
     });
 }
 
-// === RESOLVE TIKET CS ===
-window.handleResolveCs = async function (rowIndex) {
-    if (!adminData) return;
-    if (!confirm('Tandai pengaduan CS ini sebagai Selesai (Resolved)?')) return;
-
-    tableLoader.classList.remove('hidden');
-
-    try {
-        const response = await fetch(APPS_SCRIPT_URL, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'resolve_cs_ticket',
-                idToken: adminData.idToken,
-                rowIndex: rowIndex
-            }),
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' }
-        });
-
-        const result = await response.json();
-        if (result.status === 'auth_error') {
-            forceAdminLogout(result.message);
-            return;
-        }
-        if (result.status === 'success') {
-            alert(result.message);
-            fetchDashboardData();
-        } else {
-            alert('Error: ' + result.message);
-        }
-    } catch (error) {
-        console.error('Resolve CS Error:', error);
-        alert('Gagal memperbarui status tiket CS.');
-    } finally {
-        tableLoader.classList.add('hidden');
-    }
-};
-
 // === ADMIN ACTIONS (APPROVE/REJECT) ===
 window.handleAction = async function (rowIndex, newStatus) {
-    if (!adminData) return;
+    if (!ensureValidAdminSession()) return;
     if (!confirm(`Anda yakin ingin mengubah status menjadi ${newStatus}?`)) return;
 
     tableLoader.classList.remove('hidden');
@@ -343,7 +364,7 @@ window.handleAction = async function (rowIndex, newStatus) {
         });
 
         const result = await response.json();
-        if (result.status === 'auth_error') {
+        if (isAuthErrorResponse(result)) {
             forceAdminLogout(result.message);
             return;
         }
@@ -361,9 +382,9 @@ window.handleAction = async function (rowIndex, newStatus) {
     }
 };
 
-// === TAMBAH TANGGUNGAN (MANUAL) ===
+// === TAMBAH & HAPUS TANGGUNGAN ===
 btnTambahManual.addEventListener('click', async () => {
-    if (!adminData) return;
+    if (!ensureValidAdminSession()) return;
     const nim = manualNim.value.trim();
     const barang = manualBarang.value.trim();
 
@@ -388,7 +409,7 @@ btnTambahManual.addEventListener('click', async () => {
         });
 
         const result = await response.json();
-        if (result.status === 'auth_error') {
+        if (isAuthErrorResponse(result)) {
             forceAdminLogout(result.message);
             return;
         }
@@ -408,9 +429,220 @@ btnTambahManual.addEventListener('click', async () => {
     }
 });
 
+async function handleDeleteTanggungan(rowIndex, nim, barang) {
+    if (!ensureValidAdminSession()) return;
+    if (!confirm(`Lunasi dan hapus tanggungan "${barang}" untuk NIM ${nim}?`)) return;
+
+    tableLoader.classList.remove('hidden');
+
+    try {
+        const response = await fetch(APPS_SCRIPT_URL, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'delete_tanggungan',
+                idToken: adminData.idToken,
+                rowIndex: rowIndex,
+                nim: nim,
+                barang: barang
+            }),
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+        });
+
+        const result = await response.json();
+        if (isAuthErrorResponse(result)) {
+            forceAdminLogout(result.message);
+            return;
+        }
+        if (result.status === 'success') {
+            alert(result.message);
+            fetchDashboardData();
+        } else {
+            alert('Error: ' + result.message);
+        }
+    } catch (error) {
+        console.error('Delete Tanggungan Error:', error);
+        alert('Gagal menghapus tanggungan.');
+    } finally {
+        tableLoader.classList.add('hidden');
+    }
+}
+
+// === OTOMATISASI 1-KLIK TIKET CS (DAFTARKAN & SELESAIKAN) ===
+window.handleResolveCs = async function (rowIndex) {
+    if (!ensureValidAdminSession()) return;
+    if (!confirm('Daftarkan mahasiswa ini ke Master Mahasiswa, tandai tiket Resolved, dan kirim email pemberitahuan?')) return;
+
+    tableLoader.classList.remove('hidden');
+
+    try {
+        const response = await fetch(APPS_SCRIPT_URL, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'resolve_and_register_cs',
+                idToken: adminData.idToken,
+                rowIndex: rowIndex
+            }),
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+        });
+
+        const result = await response.json();
+        if (isAuthErrorResponse(result)) {
+            forceAdminLogout(result.message);
+            return;
+        }
+        if (result.status === 'success') {
+            alert(result.message);
+            fetchDashboardData();
+        } else {
+            alert('Error: ' + result.message);
+        }
+    } catch (error) {
+        console.error('Resolve CS Error:', error);
+        alert('Gagal memproses tiket CS.');
+    } finally {
+        tableLoader.classList.add('hidden');
+    }
+};
+
+// === IMPORT MASSAL MAHASISWA ===
+function parseImportPreview(rawText) {
+    const lines = String(rawText || '').split(/\r?\n/);
+    const seen = new Set();
+    let valid = 0;
+    let duplicates = 0;
+    let invalid = 0;
+
+    lines.forEach((line, idx) => {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        const parts = trimmed.includes('\t') ? trimmed.split('\t') : trimmed.split(',');
+        const nim = String(parts[0] || '').trim();
+        const nama = String(parts[1] || '').trim();
+        const prodi = String(parts.slice(2).join(',') || '').trim();
+
+        if (idx === 0 && nim.toLowerCase() === 'nim') return;
+
+        if (!/^[0-9]+$/.test(nim) || !nama || !prodi) {
+            invalid++;
+            return;
+        }
+        if (seen.has(nim)) {
+            duplicates++;
+            return;
+        }
+        seen.add(nim);
+        valid++;
+    });
+
+    return { valid, duplicates, invalid };
+}
+
+importMahasiswaText.addEventListener('input', () => {
+    const { valid, duplicates, invalid } = parseImportPreview(importMahasiswaText.value);
+    importPreview.textContent = `${valid} baris valid siap diimpor` +
+        (duplicates > 0 ? `, ${duplicates} duplikat di input` : '') +
+        (invalid > 0 ? `, ${invalid} baris format tidak valid` : '');
+});
+
+btnImportMahasiswa.addEventListener('click', async () => {
+    if (!ensureValidAdminSession()) return;
+    const rawText = importMahasiswaText.value.trim();
+    if (!rawText) {
+        showBoxAlert(importAlert, 'Masukkan data mahasiswa terlebih dahulu.', 'error');
+        return;
+    }
+
+    const preview = parseImportPreview(rawText);
+    if (preview.valid === 0) {
+        showBoxAlert(importAlert, 'Tidak ada baris valid (format: NIM, Nama, Prodi).', 'error');
+        return;
+    }
+
+    setImportLoading(true);
+    showBoxAlert(importAlert, '', '');
+
+    try {
+        const response = await fetch(APPS_SCRIPT_URL, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'import_mahasiswa',
+                idToken: adminData.idToken,
+                rawText: rawText
+            }),
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+        });
+
+        const result = await response.json();
+        if (isAuthErrorResponse(result)) {
+            forceAdminLogout(result.message);
+            return;
+        }
+        if (result.status === 'success') {
+            showBoxAlert(importAlert, result.message, 'success');
+            importMahasiswaText.value = '';
+            importPreview.textContent = '0 baris valid siap diimpor';
+        } else {
+            showBoxAlert(importAlert, 'Error: ' + result.message, 'error');
+        }
+    } catch (error) {
+        console.error('Import Error:', error);
+        showBoxAlert(importAlert, 'Gagal mengimpor data mahasiswa.', 'error');
+    } finally {
+        setImportLoading(false);
+    }
+});
+
+// === RESET IKATAN EMAIL NIM ===
+btnUnbindNim.addEventListener('click', async () => {
+    if (!ensureValidAdminSession()) return;
+    const nim = unbindNimInput.value.trim();
+    if (!/^[0-9]+$/.test(nim)) {
+        showBoxAlert(unbindAlert, 'Masukkan NIM angka yang valid.', 'error');
+        return;
+    }
+
+    if (!confirm(`Reset kolom Email_Terikat untuk NIM ${nim}? Mahasiswa dapat melakukan klaim ulang setelah direset.`)) {
+        return;
+    }
+
+    btnUnbindNim.disabled = true;
+    btnUnbindNim.textContent = 'Mereset...';
+    showBoxAlert(unbindAlert, '', '');
+
+    try {
+        const response = await fetch(APPS_SCRIPT_URL, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'unbind_nim',
+                idToken: adminData.idToken,
+                nim: nim
+            }),
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+        });
+
+        const result = await response.json();
+        if (isAuthErrorResponse(result)) {
+            forceAdminLogout(result.message);
+            return;
+        }
+        if (result.status === 'success') {
+            showBoxAlert(unbindAlert, result.message, 'success');
+            unbindNimInput.value = '';
+        } else {
+            showBoxAlert(unbindAlert, 'Error: ' + result.message, 'error');
+        }
+    } catch (error) {
+        console.error('Unbind Error:', error);
+        showBoxAlert(unbindAlert, 'Gagal mereset ikatan NIM.', 'error');
+    } finally {
+        btnUnbindNim.disabled = false;
+        btnUnbindNim.textContent = 'Reset Ikatan';
+    }
+});
+
 // === AI INPUT (GEMINI) ===
 btnAiProcess.addEventListener('click', async () => {
-    if (!adminData) return;
+    if (!ensureValidAdminSession()) return;
     const text = aiInputText.value.trim();
     if (!text) {
         showAiAlert('Masukkan teks laporan terlebih dahulu.', 'error');
@@ -432,7 +664,7 @@ btnAiProcess.addEventListener('click', async () => {
         });
 
         const result = await response.json();
-        if (result.status === 'auth_error') {
+        if (isAuthErrorResponse(result)) {
             forceAdminLogout(result.message);
             return;
         }
@@ -462,12 +694,28 @@ function setAiLoading(isLoading) {
     }
 }
 
+function setImportLoading(isLoading) {
+    btnImportMahasiswa.disabled = isLoading;
+    importMahasiswaText.disabled = isLoading;
+    if (isLoading) {
+        btnImportMahasiswa.querySelector('.btn-text-content').textContent = 'Mengimpor...';
+        importLoader.classList.remove('hidden');
+    } else {
+        btnImportMahasiswa.querySelector('.btn-text-content').textContent = 'Import Mahasiswa';
+        importLoader.classList.add('hidden');
+    }
+}
+
 function showAiAlert(message, type) {
+    showBoxAlert(aiAlert, message, type);
+}
+
+function showBoxAlert(element, message, type) {
     if (!message) {
-        aiAlert.classList.add('hidden');
+        element.classList.add('hidden');
         return;
     }
-    aiAlert.textContent = message;
-    aiAlert.className = `alert ${type}`;
-    aiAlert.classList.remove('hidden');
+    element.textContent = message;
+    element.className = `alert ${type}`;
+    element.classList.remove('hidden');
 }

@@ -44,8 +44,9 @@ Sistem terdiri dari 3 komponen utama:
    - `TEMPLATE_DOC_ID`: ID Google Docs template surat.
    - `GEMINI_API_KEY`: API Key dari langkah 2.
    - `OUTPUT_FOLDER_ID` *(opsional)*: ID folder Drive untuk file sementara.
-   - `ADMIN_EMAIL` *(opsional, override default di `CONFIG`)*: Email admin (`@upi.edu`) yang berhak mengakses Admin Dashboard.
+   - `ADMIN_EMAIL` *(opsional, override default di `CONFIG`)*: Daftar email admin (`@upi.edu`) dipisah koma (mis. `admin1@upi.edu, admin2@upi.edu`) yang berhak mengakses Admin Dashboard.
    - `CS_EMAIL` *(opsional, override default di `CONFIG`)*: Email tujuan notifikasi tiket CS Kurikuratorium.
+   - `GEMINI_MODEL` *(opsional)*: Model Gemini kustom sebelum fallback `gemini-3.5-flash-lite` -> `gemini-3.8-flash`.
 4. Pastikan bagian `CONFIG` di paling atas file `Code.gs` sudah sesuai:
    - `ADMIN_EMAIL` & `CS_EMAIL`: Default `naufalzahid@upi.edu` (ganti sebelum go-live atau atur via Script Properties).
    - `GOOGLE_CLIENT_ID`: Harus sama dengan `data-client_id` di `index.html` dan `admin.html`.

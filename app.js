@@ -107,6 +107,35 @@ function decodeJwtResponse(token) {
     return JSON.parse(jsonPayload);
 }
 
+function isTokenExpired(token) {
+    try {
+        const payload = decodeJwtResponse(token);
+        if (!payload.exp) return true;
+        return Number(payload.exp) * 1000 <= Date.now();
+    } catch (e) {
+        return true;
+    }
+}
+
+function ensureValidStudentSession() {
+    if (!currentUserData || !currentUserData.idToken) {
+        forceLogout('Sesi login tidak ditemukan. Silakan masuk kembali.');
+        return false;
+    }
+    if (isTokenExpired(currentUserData.idToken)) {
+        forceLogout('Sesi login Google Anda telah kedaluwarsa. Silakan login ulang dengan akun @upi.edu.');
+        return false;
+    }
+    return true;
+}
+
+function isAuthErrorResponse(result) {
+    if (!result) return false;
+    if (result.status === 'auth_error') return true;
+    const msg = String(result.message || '').toLowerCase();
+    return msg.includes('kedaluwarsa') || msg.includes('token autentikasi') || msg.includes('token tidak valid');
+}
+
 function forceLogout(alertMessage = '') {
     currentUserData = null;
     lastLookedUpNim = '';
@@ -161,7 +190,8 @@ function hideCsForm() {
 }
 
 async function performNimLookup(force = false) {
-    if (!currentUserData || isSubmitInFlight || isLookupInFlight) return;
+    if (isSubmitInFlight || isLookupInFlight) return;
+    if (!ensureValidStudentSession()) return;
 
     const nimVal = nimInput.value.trim();
     if (!nimVal) {
@@ -200,7 +230,7 @@ async function performNimLookup(force = false) {
         const response = await fetch(`${APPS_SCRIPT_URL}?${params.toString()}`);
         const result = await response.json();
 
-        if (result.status === 'auth_error') {
+        if (isAuthErrorResponse(result)) {
             forceLogout(result.message);
             return;
         }
@@ -304,8 +334,7 @@ checkNimBtn.addEventListener('click', () => performNimLookup(true));
 submissionForm.addEventListener('submit', async (e) => {
     e.preventDefault();
 
-    if (!currentUserData) {
-        showAlert('Anda belum login!', 'error');
+    if (!ensureValidStudentSession()) {
         return;
     }
 
@@ -345,7 +374,7 @@ submissionForm.addEventListener('submit', async (e) => {
 
         const result = await response.json();
 
-        if (result.status === 'auth_error') {
+        if (isAuthErrorResponse(result)) {
             forceLogout(result.message);
             return;
         }
@@ -385,8 +414,7 @@ submissionForm.addEventListener('submit', async (e) => {
 csForm.addEventListener('submit', async (e) => {
     e.preventDefault();
 
-    if (!currentUserData) {
-        showAlert('Sesi Anda telah berakhir. Silakan login ulang.', 'error');
+    if (!ensureValidStudentSession()) {
         return;
     }
 
@@ -421,7 +449,7 @@ csForm.addEventListener('submit', async (e) => {
 
         const result = await response.json();
 
-        if (result.status === 'auth_error') {
+        if (isAuthErrorResponse(result)) {
             forceLogout(result.message);
             return;
         }
