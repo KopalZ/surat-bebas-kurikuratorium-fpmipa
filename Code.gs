@@ -260,7 +260,28 @@ function doGet(e) {
       }
     }
 
-    return jsonResponse({ status: 'success', data: { stats, submissions, tanggungan } });
+    const sheetCs = ss.getSheetByName(SHEET_TIKET_CS);
+    let tiketCs = [];
+    if (sheetCs) {
+      const csData = sheetCs.getDataRange().getValues();
+      for (let i = csData.length - 1; i > 0; i--) {
+        const row = csData[i];
+        if (row[0] || row[1] || row[2]) {
+          tiketCs.push({
+            rowIndex: i + 1,
+            timestamp: row[0],
+            email: String(row[1] || '').trim(),
+            nim: String(row[2] || '').trim(),
+            nama: String(row[3] || '').trim(),
+            prodi: String(row[4] || '').trim(),
+            pesan: String(row[5] || '').trim(),
+            status: String(row[6] || 'Open').trim()
+          });
+        }
+      }
+    }
+
+    return jsonResponse({ status: 'success', data: { stats, submissions, tanggungan, tiketCs } });
 
   } catch (error) {
     return jsonResponse({
@@ -279,6 +300,7 @@ function doPost(e) {
     else if (action === 'submit_cs_ticket') return handleCSTicket(data);
     else if (action === 'admin_action') return handleAdminAction(data);
     else if (action === 'add_tanggungan') return handleAddTanggungan(data);
+    else if (action === 'resolve_cs_ticket') return handleResolveCSTicket(data);
     else if (action === 'ai_input') return handleAIInput(data);
     else throw new Error('Invalid action parameter.');
   } catch (error) {
@@ -593,6 +615,31 @@ function handleAddTanggungan(data) {
   }
 }
 
+function handleResolveCSTicket(data) {
+  requireAdmin(data.idToken);
+
+  const rowIndex = Number(data.rowIndex);
+  if (!rowIndex || rowIndex < 2) {
+    throw new Error('Nomor baris tiket CS tidak valid.');
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sheet = SpreadsheetApp.openById(getScriptProp('SPREADSHEET_ID')).getSheetByName(SHEET_TIKET_CS);
+    if (!sheet) throw new Error("Sheet 'Tiket_CS' belum ada.");
+    if (rowIndex > sheet.getLastRow()) {
+      throw new Error('Baris tiket CS tidak ditemukan.');
+    }
+
+    sheet.getRange(rowIndex, 7).setValue('Resolved');
+    SpreadsheetApp.flush();
+    return jsonResponse({ status: 'success', message: 'Tiket CS berhasil ditandai sebagai Resolved.' });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function handleAIInput(data) {
   requireAdmin(data.idToken);
 
@@ -602,30 +649,77 @@ function handleAIInput(data) {
   }
 
   const geminiApiKey = getScriptProp('GEMINI_API_KEY');
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiApiKey}`;
-  const prompt = `Ekstrak data NIM mahasiswa dan nama barang/tanggungan dari pesan berikut. Format output HARUS murni berupa array JSON valid tanpa markdown block (\`\`\`), contoh: [{"nim": "123", "nama_barang": "Buku Fisika"}]. Pesan: "${textInput}"`;
+  const customModel = getScriptProp('GEMINI_MODEL', false);
+  const candidateModels = customModel
+    ? [customModel, 'gemini-3.5-flash-lite', 'gemini-3.8-flash']
+    : ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+  const modelsToTry = candidateModels.filter((m, idx) => m && candidateModels.indexOf(m) === idx);
 
+  const prompt = `Ekstrak data NIM mahasiswa dan nama barang/tanggungan dari pesan berikut. Format output HARUS murni berupa array JSON valid tanpa markdown block (\`\`\`), contoh: [{"nim": "123", "nama_barang": "Buku Fisika"}]. Pesan: "${textInput}"`;
   const payload = { contents: [{ parts: [{ text: prompt }] }] };
   const options = { method: 'POST', contentType: 'application/json', payload: JSON.stringify(payload), muteHttpExceptions: true };
 
-  const response = UrlFetchApp.fetch(url, options);
-  const geminiResult = JSON.parse(response.getContentText());
+  let geminiResult = null;
+  let usedModel = '';
+  let lastError = '';
 
-  if (geminiResult.error) throw new Error(`Gemini API Error: ${geminiResult.error.message}`);
+  for (let i = 0; i < modelsToTry.length; i++) {
+    const model = modelsToTry[i];
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
+    const response = UrlFetchApp.fetch(url, options);
+    const statusCode = response.getResponseCode();
+    let parsed = null;
 
-  let extractedText = geminiResult.candidates[0].content.parts[0].text;
-  extractedText = extractedText.replace(/```json/g, '').replace(/```/g, '').trim();
+    try {
+      parsed = JSON.parse(response.getContentText());
+    } catch (parseErr) {
+      lastError = `HTTP ${statusCode} dari model ${model}`;
+      continue;
+    }
+
+    if (statusCode >= 200 && statusCode < 300 && !parsed.error && parsed.candidates && parsed.candidates.length > 0) {
+      geminiResult = parsed;
+      usedModel = model;
+      break;
+    }
+
+    const errMsg = parsed && parsed.error && parsed.error.message ? parsed.error.message : `HTTP ${statusCode}`;
+    lastError = `Model ${model}: ${errMsg}`;
+  }
+
+  if (!geminiResult) {
+    throw new Error(`Gemini API Error: ${lastError || 'Semua model gagal dihubungi.'}`);
+  }
+
+  let extractedText = geminiResult.candidates[0].content.parts[0].text || '';
+  extractedText = extractedText.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
+
+  const arrayMatch = extractedText.match(/\[[\s\S]*\]/);
+  if (arrayMatch) {
+    extractedText = arrayMatch[0];
+  }
 
   const extractedData = JSON.parse(extractedText);
+  if (!Array.isArray(extractedData)) {
+    throw new Error('Output AI tidak berupa array JSON yang valid.');
+  }
 
-  const sheet = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID).getSheetByName(SHEET_TANGGUNGAN);
+  const sheet = SpreadsheetApp.openById(getScriptProp('SPREADSHEET_ID')).getSheetByName(SHEET_TANGGUNGAN);
   if (!sheet) throw new Error("Sheet 'Master Tanggungan' belum dibuat.");
 
+  let insertedCount = 0;
   extractedData.forEach(item => {
-    if (item.nim && item.nama_barang) sheet.appendRow([item.nim, item.nama_barang]);
+    if (item && item.nim && item.nama_barang) {
+      sheet.appendRow([String(item.nim).trim(), String(item.nama_barang).trim()]);
+      insertedCount++;
+    }
   });
+  SpreadsheetApp.flush();
 
-  return jsonResponse({ status: 'success', message: `Berhasil mengekstrak dan memasukkan ${extractedData.length} data tanggungan.` });
+  return jsonResponse({
+    status: 'success',
+    message: `Berhasil mengekstrak dan memasukkan ${insertedCount} data tanggungan (${usedModel}).`
+  });
 }
 
 function generateAndSendPDF(rowIndex, timestamp, email, nama, nim, prodi) {

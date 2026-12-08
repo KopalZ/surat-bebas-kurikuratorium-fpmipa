@@ -26,6 +26,7 @@ const manualNim = document.getElementById('manualNim');
 const manualBarang = document.getElementById('manualBarang');
 const btnTambahManual = document.getElementById('btnTambahManual');
 const tbodyTanggungan = document.querySelector('#tanggunganTable tbody');
+const tbodyCsTickets = document.querySelector('#csTicketTable tbody');
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -110,6 +111,7 @@ function forceAdminLogout(message = '') {
     dashboardContent.classList.add('hidden');
     tableBody.innerHTML = '';
     tbodyTanggungan.innerHTML = '';
+    tbodyCsTickets.innerHTML = '';
 
     if (message) {
         unauthorizedAlert.textContent = message;
@@ -128,6 +130,7 @@ async function fetchDashboardData() {
     tableLoader.classList.remove('hidden');
     tableBody.innerHTML = '';
     tbodyTanggungan.innerHTML = '';
+    tbodyCsTickets.innerHTML = '';
 
     try {
         const params = new URLSearchParams({
@@ -145,6 +148,7 @@ async function fetchDashboardData() {
             renderChart(result.data.stats);
             renderTable(result.data.submissions);
             renderTanggunganTable(result.data.tanggungan);
+            renderCsTicketTable(result.data.tiketCs);
         } else {
             // Unauthorized
             dashboardContent.classList.add('hidden');
@@ -246,6 +250,78 @@ function renderTanggunganTable(tanggunganList) {
         tbodyTanggungan.appendChild(tr);
     });
 }
+
+// === RENDER TABLE TIKET CS ===
+function renderCsTicketTable(tickets) {
+    tbodyCsTickets.innerHTML = '';
+    if (!tickets || tickets.length === 0) {
+        tbodyCsTickets.innerHTML = '<tr><td colspan="8" style="text-align:center">Belum ada pengaduan CS.</td></tr>';
+        return;
+    }
+
+    tickets.forEach(ticket => {
+        const tr = document.createElement('tr');
+        const dateObj = new Date(ticket.timestamp);
+        const dateStr = isNaN(dateObj.getTime()) ? '-' : dateObj.toLocaleString('id-ID');
+
+        const isOpen = String(ticket.status || 'Open').toLowerCase() === 'open';
+        const statusClass = isOpen ? 'status-open' : 'status-resolved';
+        const safeRowIndex = Number(ticket.rowIndex);
+
+        const actionHtml = isOpen
+            ? `<button class="btn-sm btn-approve" onclick="handleResolveCs(${safeRowIndex})">Selesai (Resolve)</button>`
+            : '-';
+
+        tr.innerHTML = `
+            <td>${escapeHtml(dateStr)}</td>
+            <td>${escapeHtml(ticket.nim)}</td>
+            <td>${escapeHtml(ticket.nama)}</td>
+            <td>${escapeHtml(ticket.prodi)}</td>
+            <td>${escapeHtml(ticket.email)}</td>
+            <td class="cs-message-cell">${escapeHtml(ticket.pesan)}</td>
+            <td><span class="status-badge ${statusClass}">${escapeHtml(ticket.status)}</span></td>
+            <td>${actionHtml}</td>
+        `;
+        tbodyCsTickets.appendChild(tr);
+    });
+}
+
+// === RESOLVE TIKET CS ===
+window.handleResolveCs = async function (rowIndex) {
+    if (!adminData) return;
+    if (!confirm('Tandai pengaduan CS ini sebagai Selesai (Resolved)?')) return;
+
+    tableLoader.classList.remove('hidden');
+
+    try {
+        const response = await fetch(APPS_SCRIPT_URL, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'resolve_cs_ticket',
+                idToken: adminData.idToken,
+                rowIndex: rowIndex
+            }),
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+        });
+
+        const result = await response.json();
+        if (result.status === 'auth_error') {
+            forceAdminLogout(result.message);
+            return;
+        }
+        if (result.status === 'success') {
+            alert(result.message);
+            fetchDashboardData();
+        } else {
+            alert('Error: ' + result.message);
+        }
+    } catch (error) {
+        console.error('Resolve CS Error:', error);
+        alert('Gagal memperbarui status tiket CS.');
+    } finally {
+        tableLoader.classList.add('hidden');
+    }
+};
 
 // === ADMIN ACTIONS (APPROVE/REJECT) ===
 window.handleAction = async function (rowIndex, newStatus) {
