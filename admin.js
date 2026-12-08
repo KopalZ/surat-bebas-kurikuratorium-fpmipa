@@ -30,6 +30,10 @@ const tbodyTanggungan = document.querySelector('#tanggunganTable tbody');
 const tbodyCsTickets = document.querySelector('#csTicketTable tbody');
 
 // Mahasiswa Import & Unbind Elements
+const importFileInput = document.getElementById('importFileInput');
+const importDropzone = document.getElementById('importDropzone');
+const importFileName = document.getElementById('importFileName');
+const btnDownloadTemplate = document.getElementById('btnDownloadTemplate');
 const importMahasiswaText = document.getElementById('importMahasiswaText');
 const importPreview = document.getElementById('importPreview');
 const btnImportMahasiswa = document.getElementById('btnImportMahasiswa');
@@ -542,12 +546,112 @@ function parseImportPreview(rawText) {
     return { valid, duplicates, invalid };
 }
 
-importMahasiswaText.addEventListener('input', () => {
+function updateImportPreview(fileName = '') {
     const { valid, duplicates, invalid } = parseImportPreview(importMahasiswaText.value);
-    importPreview.textContent = `${valid} baris valid siap diimpor` +
+    const prefix = fileName ? `File "${fileName}": ` : '';
+    importPreview.textContent = `${prefix}${valid} baris valid siap diimpor` +
         (duplicates > 0 ? `, ${duplicates} duplikat di input` : '') +
         (invalid > 0 ? `, ${invalid} baris format tidak valid` : '');
+}
+
+function handleImportFile(file) {
+    if (!file) return;
+
+    const lowerName = file.name.toLowerCase();
+    if (!lowerName.endsWith('.xlsx') && !lowerName.endsWith('.xls') && !lowerName.endsWith('.csv')) {
+        showBoxAlert(importAlert, 'Format file tidak didukung. Harap pilih file .xlsx, .xls, atau .csv.', 'error');
+        return;
+    }
+
+    if (typeof XLSX === 'undefined') {
+        showBoxAlert(importAlert, 'Library pembaca Excel (SheetJS) gagal dimuat. Periksa koneksi internet Anda.', 'error');
+        return;
+    }
+
+    showBoxAlert(importAlert, '', '');
+    const reader = new FileReader();
+    reader.onload = function (event) {
+        try {
+            const data = new Uint8Array(event.target.result);
+            const workbook = XLSX.read(data, { type: 'array' });
+            const firstSheetName = workbook.SheetNames[0];
+            if (!firstSheetName) {
+                throw new Error('File tidak memiliki sheet yang dapat dibaca.');
+            }
+
+            const worksheet = workbook.Sheets[firstSheetName];
+            const rows = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '', raw: false });
+
+            const formattedLines = [];
+            rows.forEach((row, idx) => {
+                if (!Array.isArray(row)) return;
+                const nim = String(row[0] ?? '').trim();
+                const nama = String(row[1] ?? '').trim();
+                const prodi = String(row[2] ?? '').trim();
+                const email = String(row[3] ?? '').trim();
+
+                if (!nim && !nama && !prodi && !email) return;
+                if (idx === 0 && nim.toLowerCase() === 'nim') return;
+
+                const cols = email ? [nim, nama, prodi, email] : [nim, nama, prodi];
+                formattedLines.push(cols.join('\t'));
+            });
+
+            importMahasiswaText.value = formattedLines.join('\n');
+            importFileName.textContent = `📄 ${file.name}`;
+            updateImportPreview(file.name);
+        } catch (err) {
+            console.error('Excel/CSV Parse Error:', err);
+            showBoxAlert(importAlert, 'Gagal membaca file Excel/CSV: ' + (err.message || 'Format tidak valid.'), 'error');
+        }
+    };
+    reader.onerror = function () {
+        showBoxAlert(importAlert, 'Gagal membaca file dari perangkat Anda.', 'error');
+    };
+    reader.readAsArrayBuffer(file);
+}
+
+importFileInput.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) handleImportFile(file);
 });
+
+importDropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    importDropzone.classList.add('dragover');
+});
+
+importDropzone.addEventListener('dragleave', () => {
+    importDropzone.classList.remove('dragover');
+});
+
+importDropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    importDropzone.classList.remove('dragover');
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) handleImportFile(file);
+});
+
+btnDownloadTemplate.addEventListener('click', () => {
+    const csvContent = [
+        'NIM,Nama Lengkap,Prodi,Email',
+        '2201234,Budi Santoso,Ilmu Komputer,budi@upi.edu',
+        '2205678,Siti Aminah,Pendidikan Matematika,siti@gmail.com',
+        '2209999,Andi Wijaya,Fisika,'
+    ].join('\n');
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'template_import_mahasiswa.csv';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+});
+
+importMahasiswaText.addEventListener('input', () => updateImportPreview());
 
 btnImportMahasiswa.addEventListener('click', async () => {
     if (!ensureValidAdminSession()) return;
@@ -585,6 +689,8 @@ btnImportMahasiswa.addEventListener('click', async () => {
         if (result.status === 'success') {
             showBoxAlert(importAlert, result.message, 'success');
             importMahasiswaText.value = '';
+            importFileInput.value = '';
+            importFileName.textContent = 'Belum ada file dipilih';
             importPreview.textContent = '0 baris valid siap diimpor';
         } else {
             showBoxAlert(importAlert, 'Error: ' + result.message, 'error');
@@ -702,6 +808,7 @@ function setAiLoading(isLoading) {
 function setImportLoading(isLoading) {
     btnImportMahasiswa.disabled = isLoading;
     importMahasiswaText.disabled = isLoading;
+    importFileInput.disabled = isLoading;
     if (isLoading) {
         btnImportMahasiswa.querySelector('.btn-text-content').textContent = 'Mengimpor...';
         importLoader.classList.remove('hidden');
