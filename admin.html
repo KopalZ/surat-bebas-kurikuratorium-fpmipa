@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Dashboard - SIM FPMIPA</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+
+    <main class="admin-container">
+        <!-- Sidebar -->
+        <aside class="sidebar animate-on-scroll">
+            <div class="logo-placeholder">SIM FPMIPA</div>
+            <nav class="nav-menu">
+                <a href="#" class="active">Dashboard</a>
+                <a href="index.html">Ke Portal Mahasiswa</a>
+            </nav>
+        </aside>
+
+        <!-- Main Content -->
+        <section class="main-content">
+            <header class="admin-header animate-on-scroll">
+                <h2>Admin Dashboard</h2>
+                <div class="user-info">
+                    <div id="g_id_onload"
+                        data-client_id="859255874202-1valn51bk1t27beab0cmk6ovhcpbhhmi.apps.googleusercontent.com"
+                        data-context="signin"
+                        data-ux_mode="popup"
+                        data-hd="upi.edu"
+                        data-callback="handleAdminCredentialResponse"
+                        data-auto_prompt="false">
+                    </div>
+                    <div class="g_id_signin auth-btn" id="loginBtnWrapper" data-type="standard"></div>
+                    
+                    <div id="adminProfile" class="hidden">
+                        <span id="adminEmailDisplay" class="user-email">admin@example.com</span>
+                        <button id="logoutBtn" class="btn-text">Keluar</button>
+                    </div>
+                </div>
+            </header>
+
+            <div id="dashboardContent" class="dashboard-grid hidden">
+                <!-- Analytics Card -->
+                <div class="card analytics-card animate-on-scroll">
+                    <h3>Statistik Pengajuan</h3>
+                    <div class="chart-container">
+                        <canvas id="statusChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- AI Input Card -->
+                <div class="card ai-card animate-on-scroll">
+                    <h3>🤖 AI Data Entry (Master Tanggungan)</h3>
+                    <p class="text-sm">Paste laporan lisan / chat WhatsApp ke sini. AI akan otomatis mendeteksi NIM dan Barang.</p>
+                    <textarea id="aiInputText" placeholder="Contoh: Tolong catat si Budi nim 123456 belum mengembalikan mikroskop..."></textarea>
+                    <button id="btnAiProcess" class="btn-primary">
+                        <span class="btn-text-content">Proses dengan AI</span>
+                        <span class="loader hidden" id="aiLoader"></span>
+                    </button>
+                    <div id="aiAlert" class="alert hidden"></div>
+                </div>
+
+                <!-- Master Tanggungan Card -->
+                <div class="card tanggungan-card animate-on-scroll">
+                    <div class="table-header">
+                        <h3>Daftar Tanggungan</h3>
+                    </div>
+                    <div class="manual-input-group">
+                        <input type="text" id="manualNim" placeholder="NIM">
+                        <input type="text" id="manualBarang" placeholder="Nama Barang (Cth: Mikroskop)">
+                        <button id="btnTambahManual" class="btn-primary">Tambah</button>
+                    </div>
+                    <div class="table-responsive">
+                        <table id="tanggunganTable">
+                            <thead>
+                                <tr>
+                                    <th>NIM</th>
+                                    <th>Nama Barang</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <!-- Data dari Apps Script akan masuk sini -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Table Card Pengajuan -->
+                <div class="card table-card animate-on-scroll">
+                    <div class="table-header">
+                        <h3>Daftar Pengajuan Surat</h3>
+                        <button id="btnRefresh" class="btn-secondary">🔄 Refresh</button>
+                    </div>
+                    
+                    <div class="table-responsive">
+                        <table id="pengajuanTable">
+                            <thead>
+                                <tr>
+                                    <th>Timestamp</th>
+                                    <th>Nama</th>
+                                    <th>NIM</th>
+                                    <th>Prodi</th>
+                                    <th>Status</th>
+                                    <th>Aksi</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <!-- Data will be populated here -->
+                            </tbody>
+                        </table>
+                        <div id="tableLoader" class="loader-centered hidden">
+                            <span class="loader loader-blue"></span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="unauthorizedAlert" class="alert error hidden" style="margin-top: 2rem;">
+                Akses Ditolak. Anda bukan Administrator.
+            </div>
+        </section>
+    </main>
+
+    <!-- Google Identity Services -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Admin JS -->
+    <script src="admin.js"></script>
+</body>
+</html>

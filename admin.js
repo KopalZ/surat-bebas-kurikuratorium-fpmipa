@@ -1,0 +1,397 @@
+// Gunakan URL yang sama dengan app.js
+const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyVhhN-cxpHcjNG-YLRvRXkfGtFQe6xMDmyLCl1nO-V5y-Q53Mj-nMPrE5kKwDBLhSu/exec';
+const ALLOWED_DOMAIN = 'upi.edu';
+
+let adminData = null; // { email, name, idToken }
+let statusChartInstance = null;
+
+// DOM Elements
+const loginBtnWrapper = document.getElementById('loginBtnWrapper');
+const adminProfile = document.getElementById('adminProfile');
+const adminEmailDisplay = document.getElementById('adminEmailDisplay');
+const dashboardContent = document.getElementById('dashboardContent');
+const unauthorizedAlert = document.getElementById('unauthorizedAlert');
+const tableBody = document.querySelector('#pengajuanTable tbody');
+const tableLoader = document.getElementById('tableLoader');
+const btnRefresh = document.getElementById('btnRefresh');
+
+// AI Elements
+const aiInputText = document.getElementById('aiInputText');
+const btnAiProcess = document.getElementById('btnAiProcess');
+const aiLoader = document.getElementById('aiLoader');
+const aiAlert = document.getElementById('aiAlert');
+
+// Tanggungan Elements
+const manualNim = document.getElementById('manualNim');
+const manualBarang = document.getElementById('manualBarang');
+const btnTambahManual = document.getElementById('btnTambahManual');
+const tbodyTanggungan = document.querySelector('#tanggunganTable tbody');
+
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+// Scroll Animation
+document.addEventListener('DOMContentLoaded', () => {
+    const observer = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+            if (entry.isIntersecting) entry.target.classList.add('visible');
+        });
+    }, { threshold: 0.1 });
+
+    document.querySelectorAll('.animate-on-scroll').forEach(el => observer.observe(el));
+});
+
+// === GOOGLE AUTH ===
+function handleAdminCredentialResponse(response) {
+    try {
+        const payload = decodeJwtResponse(response.credential);
+        const email = String(payload.email || '').trim().toLowerCase();
+        const hostedDomain = String(payload.hd || '').trim().toLowerCase();
+
+        if (!email.endsWith(`@${ALLOWED_DOMAIN}`) || hostedDomain !== ALLOWED_DOMAIN || !payload.email_verified) {
+            if (window.google?.accounts?.id) {
+                google.accounts.id.disableAutoSelect();
+            }
+            adminData = null;
+            dashboardContent.classList.add('hidden');
+            unauthorizedAlert.textContent = `Akses ditolak. Harap login menggunakan akun Google resmi @${ALLOWED_DOMAIN}.`;
+            unauthorizedAlert.classList.remove('hidden');
+            return;
+        }
+
+        adminData = {
+            email: email,
+            name: payload.name || '',
+            idToken: response.credential
+        };
+
+        // Tampilkan UI Admin
+        loginBtnWrapper.classList.add('hidden');
+        adminProfile.classList.remove('hidden');
+        adminEmailDisplay.textContent = adminData.email;
+        unauthorizedAlert.classList.add('hidden');
+        dashboardContent.classList.remove('hidden');
+
+        // Trigger animasi ulang untuk grid
+        dashboardContent.classList.remove('visible');
+        setTimeout(() => dashboardContent.classList.add('visible'), 50);
+
+        // Fetch Data
+        fetchDashboardData();
+
+    } catch (error) {
+        console.error('Auth Error:', error);
+    }
+}
+
+function decodeJwtResponse(token) {
+    const base64Url = token.split('.')[1];
+    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const jsonPayload = decodeURIComponent(atob(base64).split('').map(function (c) {
+        return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
+    }).join(''));
+    return JSON.parse(jsonPayload);
+}
+
+function forceAdminLogout(message = '') {
+    adminData = null;
+    if (window.google?.accounts?.id) {
+        google.accounts.id.disableAutoSelect();
+    }
+
+    adminProfile.classList.add('hidden');
+    loginBtnWrapper.classList.remove('hidden');
+    dashboardContent.classList.add('hidden');
+    tableBody.innerHTML = '';
+    tbodyTanggungan.innerHTML = '';
+
+    if (message) {
+        unauthorizedAlert.textContent = message;
+        unauthorizedAlert.classList.remove('hidden');
+    } else {
+        unauthorizedAlert.classList.add('hidden');
+    }
+}
+
+document.getElementById('logoutBtn').addEventListener('click', () => forceAdminLogout());
+
+// === FETCH DATA (GET) ===
+async function fetchDashboardData() {
+    if (!adminData) return;
+
+    tableLoader.classList.remove('hidden');
+    tableBody.innerHTML = '';
+    tbodyTanggungan.innerHTML = '';
+
+    try {
+        const params = new URLSearchParams({
+            idToken: adminData.idToken
+        });
+        const response = await fetch(`${APPS_SCRIPT_URL}?${params.toString()}`);
+        const result = await response.json();
+
+        if (result.status === 'auth_error') {
+            forceAdminLogout(result.message);
+            return;
+        }
+
+        if (result.status === 'success') {
+            renderChart(result.data.stats);
+            renderTable(result.data.submissions);
+            renderTanggunganTable(result.data.tanggungan);
+        } else {
+            // Unauthorized
+            dashboardContent.classList.add('hidden');
+            unauthorizedAlert.textContent = result.message;
+            unauthorizedAlert.classList.remove('hidden');
+        }
+    } catch (error) {
+        console.error('Fetch Error:', error);
+        alert('Gagal mengambil data dari server.');
+    } finally {
+        tableLoader.classList.add('hidden');
+    }
+}
+
+btnRefresh.addEventListener('click', fetchDashboardData);
+
+// === RENDER CHART ===
+function renderChart(stats) {
+    const ctx = document.getElementById('statusChart').getContext('2d');
+
+    if (statusChartInstance) {
+        statusChartInstance.destroy();
+    }
+
+    statusChartInstance = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+            labels: ['Approved', 'Pending', 'Rejected'],
+            datasets: [{
+                data: [stats.approved, stats.pending, stats.rejected],
+                backgroundColor: ['#10b981', '#f59e0b', '#ef4444'],
+                borderWidth: 0
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'bottom' }
+            }
+        }
+    });
+}
+
+// === RENDER TABLE PENGAJUAN ===
+function renderTable(submissions) {
+    tableBody.innerHTML = '';
+
+    if (!submissions || submissions.length === 0) {
+        tableBody.innerHTML = '<tr><td colspan="6" style="text-align:center">Belum ada pengajuan.</td></tr>';
+        return;
+    }
+
+    submissions.forEach(sub => {
+        const tr = document.createElement('tr');
+
+        let statusClass = 'status-pending';
+        if (sub.status === 'Approved') statusClass = 'status-approved';
+        if (sub.status === 'Rejected') statusClass = 'status-rejected';
+
+        const dateObj = new Date(sub.timestamp);
+        const dateStr = isNaN(dateObj.getTime()) ? '-' : dateObj.toLocaleDateString('id-ID');
+
+        let actionHtml = '';
+        if (sub.status === 'Pending') {
+            const safeRowIndex = Number(sub.rowIndex);
+            actionHtml = `
+                <div class="action-buttons">
+                    <button class="btn-sm btn-approve" onclick="handleAction(${safeRowIndex}, 'Approved')">Approve</button>
+                    <button class="btn-sm btn-reject" onclick="handleAction(${safeRowIndex}, 'Rejected')">Reject</button>
+                </div>
+            `;
+        } else {
+            actionHtml = '-';
+        }
+
+        tr.innerHTML = `
+            <td>${escapeHtml(dateStr)}</td>
+            <td>${escapeHtml(sub.nama)}</td>
+            <td>${escapeHtml(sub.nim)}</td>
+            <td>${escapeHtml(sub.prodi)}</td>
+            <td><span class="status-badge ${statusClass}">${escapeHtml(sub.status)}</span></td>
+            <td>${actionHtml}</td>
+        `;
+        tableBody.appendChild(tr);
+    });
+}
+
+// === RENDER TABLE TANGGUNGAN ===
+function renderTanggunganTable(tanggunganList) {
+    tbodyTanggungan.innerHTML = '';
+    if (!tanggunganList || tanggunganList.length === 0) {
+        tbodyTanggungan.innerHTML = '<tr><td colspan="2" style="text-align:center">Data kosong. Tidak ada tanggungan.</td></tr>';
+        return;
+    }
+    tanggunganList.forEach(t => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${escapeHtml(t.nim)}</td><td>${escapeHtml(t.barang)}</td>`;
+        tbodyTanggungan.appendChild(tr);
+    });
+}
+
+// === ADMIN ACTIONS (APPROVE/REJECT) ===
+window.handleAction = async function (rowIndex, newStatus) {
+    if (!adminData) return;
+    if (!confirm(`Anda yakin ingin mengubah status menjadi ${newStatus}?`)) return;
+
+    tableLoader.classList.remove('hidden');
+
+    try {
+        const response = await fetch(APPS_SCRIPT_URL, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'admin_action',
+                idToken: adminData.idToken,
+                rowIndex: rowIndex,
+                newStatus: newStatus
+            }),
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+        });
+
+        const result = await response.json();
+        if (result.status === 'auth_error') {
+            forceAdminLogout(result.message);
+            return;
+        }
+        if (result.status === 'success') {
+            alert(result.message);
+            fetchDashboardData();
+        } else {
+            alert('Error: ' + result.message);
+        }
+    } catch (error) {
+        console.error('Action Error:', error);
+        alert('Gagal memproses aksi.');
+    } finally {
+        tableLoader.classList.add('hidden');
+    }
+};
+
+// === TAMBAH TANGGUNGAN (MANUAL) ===
+btnTambahManual.addEventListener('click', async () => {
+    if (!adminData) return;
+    const nim = manualNim.value.trim();
+    const barang = manualBarang.value.trim();
+
+    if (!nim || !barang) {
+        alert('NIM dan Nama Barang harus diisi lengkap!');
+        return;
+    }
+
+    btnTambahManual.disabled = true;
+    btnTambahManual.textContent = 'Menyimpan...';
+
+    try {
+        const response = await fetch(APPS_SCRIPT_URL, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'add_tanggungan',
+                idToken: adminData.idToken,
+                nim: nim,
+                barang: barang
+            }),
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+        });
+
+        const result = await response.json();
+        if (result.status === 'auth_error') {
+            forceAdminLogout(result.message);
+            return;
+        }
+        if (result.status === 'success') {
+            manualNim.value = '';
+            manualBarang.value = '';
+            fetchDashboardData();
+        } else {
+            alert('Error: ' + result.message);
+        }
+    } catch (error) {
+        console.error('Add Error:', error);
+        alert('Gagal terhubung ke server.');
+    } finally {
+        btnTambahManual.disabled = false;
+        btnTambahManual.textContent = 'Tambah';
+    }
+});
+
+// === AI INPUT (GEMINI) ===
+btnAiProcess.addEventListener('click', async () => {
+    if (!adminData) return;
+    const text = aiInputText.value.trim();
+    if (!text) {
+        showAiAlert('Masukkan teks laporan terlebih dahulu.', 'error');
+        return;
+    }
+
+    setAiLoading(true);
+    showAiAlert('', '');
+
+    try {
+        const response = await fetch(APPS_SCRIPT_URL, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'ai_input',
+                idToken: adminData.idToken,
+                textInput: text
+            }),
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+        });
+
+        const result = await response.json();
+        if (result.status === 'auth_error') {
+            forceAdminLogout(result.message);
+            return;
+        }
+        if (result.status === 'success') {
+            showAiAlert(result.message, 'success');
+            aiInputText.value = '';
+            fetchDashboardData(); // Refresh UI setelah AI berhasil nambah data
+        } else {
+            showAiAlert('AI Error: ' + result.message, 'error');
+        }
+    } catch (error) {
+        console.error('AI Error:', error);
+        showAiAlert('Gagal terhubung ke AI.', 'error');
+    } finally {
+        setAiLoading(false);
+    }
+});
+
+function setAiLoading(isLoading) {
+    btnAiProcess.disabled = isLoading;
+    if (isLoading) {
+        btnAiProcess.querySelector('.btn-text-content').textContent = 'AI Sedang Memproses...';
+        aiLoader.classList.remove('hidden');
+    } else {
+        btnAiProcess.querySelector('.btn-text-content').textContent = 'Proses dengan AI';
+        aiLoader.classList.add('hidden');
+    }
+}
+
+function showAiAlert(message, type) {
+    if (!message) {
+        aiAlert.classList.add('hidden');
+        return;
+    }
+    aiAlert.textContent = message;
+    aiAlert.className = `alert ${type}`;
+    aiAlert.classList.remove('hidden');
+}

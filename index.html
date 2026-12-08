@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Surat Bebas Kurikuratorium FPMIPA</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+
+    <main class="container">
+        <!-- Hero Section -->
+        <header class="hero animate-on-scroll">
+            <div class="logo-placeholder">FPMIPA</div>
+            <h1>Pengajuan Surat Bebas Kurikuratorium</h1>
+            <p>Sistem otomatisasi pembuatan dan pengiriman surat keterangan bebas kurikuratorium Fakultas Pendidikan
+                Matematika dan Ilmu Pengetahuan Alam.</p>
+        </header>
+
+        <!-- Main Content Area (Glassmorphism Card) -->
+        <section class="card animate-on-scroll" id="mainCard">
+
+            <!-- Auth Section -->
+            <div id="authSection" class="auth-section">
+                <h2>Akses Terbatas</h2>
+                <p>Silakan masuk menggunakan akun Google resmi <strong>@upi.edu</strong> Anda untuk melanjutkan pengajuan surat.</p>
+                <div class="google-btn-wrapper">
+                    <div id="g_id_onload"
+                        data-client_id="859255874202-1valn51bk1t27beab0cmk6ovhcpbhhmi.apps.googleusercontent.com"
+                        data-context="signin" data-ux_mode="popup" data-hd="upi.edu"
+                        data-callback="handleCredentialResponse" data-auto_prompt="false">
+                    </div>
+                    <div class="g_id_signin" data-type="standard" data-shape="rectangular" data-theme="outline"
+                        data-text="signin_with" data-size="large" data-logo_alignment="left">
+                    </div>
+                </div>
+                <div id="authAlert" class="alert hidden"></div>
+            </div>
+
+            <!-- Form Section (Hidden by Default) -->
+            <div id="formSection" class="form-section hidden">
+                <div class="user-info">
+                    <div class="avatar" id="userAvatar"></div>
+                    <div>
+                        <p class="greeting">Selamat datang,</p>
+                        <p class="user-email" id="userEmailDisplay">user@upi.edu</p>
+                    </div>
+                    <button type="button" id="logoutBtn" class="btn-text">Keluar</button>
+                </div>
+
+                <hr class="divider">
+
+                <form id="submissionForm">
+                    <div class="form-group">
+                        <label for="nim">NIM</label>
+                        <div class="nim-input-row">
+                            <input type="text" id="nim" name="nim" required placeholder="Ketik NIM Anda lalu tekan Cek..."
+                                inputmode="numeric" pattern="[0-9]+" title="NIM hanya boleh berisi angka">
+                            <button type="button" id="checkNimBtn" class="btn-secondary">Cek NIM</button>
+                            <span id="nimLoader" class="loader loader-primary hidden"></span>
+                        </div>
+                        <small id="nimPesan" class="field-hint"></small>
+                    </div>
+
+                    <div class="form-group" id="namaGroup">
+                        <label for="nama">Nama Lengkap</label>
+                        <input type="text" id="nama" name="nama" placeholder="Terisi otomatis setelah verifikasi..." readonly>
+                    </div>
+
+                    <div class="form-group" id="prodiGroup">
+                        <label for="prodi">Program Studi</label>
+                        <input type="text" id="prodi" name="prodi" list="fpmipaProdiList" required
+                            placeholder="Terisi otomatis / pilih Prodi saat klaim pertama..." readonly>
+                        <small id="prodiHint" class="field-hint hidden"></small>
+                    </div>
+
+                    <button type="submit" id="submitBtn" class="btn-primary" disabled>
+                        <span class="btn-text-content">Ajukan Surat</span>
+                        <span class="loader hidden" id="btnLoader"></span>
+                    </button>
+                </form>
+
+                <!-- Daftar saran Program Studi FPMIPA UPI -->
+                <datalist id="fpmipaProdiList">
+                    <option value="Pendidikan Matematika"></option>
+                    <option value="Matematika"></option>
+                    <option value="Pendidikan Fisika"></option>
+                    <option value="Fisika"></option>
+                    <option value="Pendidikan Biologi"></option>
+                    <option value="Biologi"></option>
+                    <option value="Pendidikan Kimia"></option>
+                    <option value="Kimia"></option>
+                    <option value="Pendidikan Ilmu Komputer"></option>
+                    <option value="Ilmu Komputer"></option>
+                    <option value="Pendidikan Ilmu Pengetahuan Alam"></option>
+                    <option value="International Program on Science Education"></option>
+                </datalist>
+
+                <div id="alertBox" class="alert hidden"></div>
+
+                <!-- In-App CS Form (Tampil otomatis saat NIM tidak terdaftar) -->
+                <div id="csFormSection" class="cs-section hidden">
+                    <div class="cs-header">
+                        <h3>Pengaduan NIM Tidak Terdaftar</h3>
+                        <p>Jika NIM Anda belum tercatat di database akademik, kirimkan laporan ke tim CS Kurikuratorium melalui form ini.</p>
+                    </div>
+
+                    <form id="csForm">
+                        <div class="form-group">
+                            <label for="csEmail">Email UPI (Terkunci dari Sesi Login)</label>
+                            <input type="email" id="csEmail" name="csEmail" readonly required>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="csNim">NIM</label>
+                            <input type="text" id="csNim" name="csNim" readonly required pattern="[0-9]+">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="csNama">Nama Lengkap</label>
+                            <input type="text" id="csNama" name="csNama" required placeholder="Masukkan nama lengkap sesuai KTM...">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="csProdi">Program Studi</label>
+                            <input type="text" id="csProdi" name="csProdi" list="fpmipaProdiList" required
+                                placeholder="Pilih atau ketik Program Studi Anda...">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="csPesan">Pesan / Keterangan</label>
+                            <textarea id="csPesan" name="csPesan" rows="3" required
+                                placeholder="Jelaskan kendala Anda (contoh: mahasiswa pindahan, angkatan baru, atau kesalahan NIM)..."></textarea>
+                        </div>
+
+                        <div class="cs-actions">
+                            <button type="submit" id="csSubmitBtn" class="btn-primary">
+                                <span class="btn-text-content" id="csBtnText">Kirim Pengaduan ke CS</span>
+                                <span class="loader hidden" id="csBtnLoader"></span>
+                            </button>
+                            <button type="button" id="csCancelBtn" class="btn-secondary">Cek NIM Lain</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+        </section>
+
+        <footer class="footer animate-on-scroll">
+            <p>&copy; 2026 Fakultas Pendidikan Matematika dan Ilmu Pengetahuan Alam.</p>
+        </footer>
+    </main>
+
+    <!-- Google Identity Services -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <!-- Custom JS -->
+    <script src="app.js"></script>
+</body>
+
+</html>

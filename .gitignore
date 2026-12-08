@@ -1,0 +1,31 @@
+# OS & System files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Environment & Secrets
+.env
+.env.*
+*.pem
+*.key
+credentials*.json
+client_secret*.json
+
+# Clasp / Google Apps Script local config
+.clasp.json
+
+# Node / Build / Hosting local artifacts
+node_modules/
+.netlify/
+dist/
+build/
+
+# Logs
+*.log
+npm-debug.log*
