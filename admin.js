@@ -1,6 +1,5 @@
 // Gunakan URL yang sama dengan app.js
 const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyVhhN-cxpHcjNG-YLRvRXkfGtFQe6xMDmyLCl1nO-V5y-Q53Mj-nMPrE5kKwDBLhSu/exec';
-const ALLOWED_DOMAIN = 'upi.edu';
 
 let adminData = null; // { email, name, idToken, exp }
 let statusChartInstance = null;
@@ -94,15 +93,14 @@ function handleAdminCredentialResponse(response) {
     try {
         const payload = decodeJwtResponse(response.credential);
         const email = String(payload.email || '').trim().toLowerCase();
-        const hostedDomain = String(payload.hd || '').trim().toLowerCase();
 
-        if (!email.endsWith(`@${ALLOWED_DOMAIN}`) || hostedDomain !== ALLOWED_DOMAIN || !payload.email_verified) {
+        if (!email || !payload.email_verified) {
             if (window.google?.accounts?.id) {
                 google.accounts.id.disableAutoSelect();
             }
             adminData = null;
             dashboardContent.classList.add('hidden');
-            unauthorizedAlert.textContent = `Akses ditolak. Harap login menggunakan akun Google resmi @${ALLOWED_DOMAIN}.`;
+            unauthorizedAlert.textContent = 'Akses ditolak. Akun Google Anda belum terverifikasi.';
             unauthorizedAlert.classList.remove('hidden');
             return;
         }
@@ -507,7 +505,8 @@ window.handleResolveCs = async function (rowIndex) {
 // === IMPORT MASSAL MAHASISWA ===
 function parseImportPreview(rawText) {
     const lines = String(rawText || '').split(/\r?\n/);
-    const seen = new Set();
+    const seenNims = new Set();
+    const seenEmails = new Set();
     let valid = 0;
     let duplicates = 0;
     let invalid = 0;
@@ -518,19 +517,25 @@ function parseImportPreview(rawText) {
         const parts = trimmed.includes('\t') ? trimmed.split('\t') : trimmed.split(',');
         const nim = String(parts[0] || '').trim();
         const nama = String(parts[1] || '').trim();
-        const prodi = String(parts.slice(2).join(',') || '').trim();
+        const prodi = String(parts[2] || '').trim();
+        const email = String(parts[3] || '').trim().toLowerCase();
 
         if (idx === 0 && nim.toLowerCase() === 'nim') return;
 
-        if (!/^[0-9]+$/.test(nim) || !nama || !prodi) {
+        if (!/^[0-9]+$/.test(nim) || !nama || !prodi || parts.length > 4) {
             invalid++;
             return;
         }
-        if (seen.has(nim)) {
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            invalid++;
+            return;
+        }
+        if (seenNims.has(nim) || (email && seenEmails.has(email))) {
             duplicates++;
             return;
         }
-        seen.add(nim);
+        seenNims.add(nim);
+        if (email) seenEmails.add(email);
         valid++;
     });
 
@@ -554,7 +559,7 @@ btnImportMahasiswa.addEventListener('click', async () => {
 
     const preview = parseImportPreview(rawText);
     if (preview.valid === 0) {
-        showBoxAlert(importAlert, 'Tidak ada baris valid (format: NIM, Nama, Prodi).', 'error');
+        showBoxAlert(importAlert, 'Tidak ada baris valid (format: NIM, Nama, Prodi, Email [opsional]).', 'error');
         return;
     }
 

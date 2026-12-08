@@ -31,7 +31,6 @@
                         data-client_id="859255874202-1valn51bk1t27beab0cmk6ovhcpbhhmi.apps.googleusercontent.com"
                         data-context="signin"
                         data-ux_mode="popup"
-                        data-hd="upi.edu"
                         data-callback="handleAdminCredentialResponse"
                         data-auto_prompt="false">
                     </div>
@@ -151,8 +150,8 @@
                     <h3>👥 Manajemen Mahasiswa (Import & Reset Ikatan NIM)</h3>
                     <div class="mahasiswa-tools-grid">
                         <div>
-                            <p class="text-sm">Paste data dari Excel (Tab) atau CSV dengan format: <code>NIM, Nama, Prodi</code> (satu mahasiswa per baris). NIM yang sudah ada otomatis dilewati.</p>
-                            <textarea id="importMahasiswaText" placeholder="Contoh:&#10;2201234, Budi Santoso, Ilmu Komputer&#10;2205678, Siti Aminah, Pendidikan Matematika"></textarea>
+                            <p class="text-sm">Paste data dari Excel (Tab) atau CSV dengan format: <code>NIM, Nama, Prodi, Email</code> (kolom <code>Email</code> opsional). Duplikasi NIM atau Email otomatis dilewati.</p>
+                            <textarea id="importMahasiswaText" placeholder="Contoh:&#10;2201234, Budi Santoso, Ilmu Komputer, budi@upi.edu&#10;2205678, Siti Aminah, Pendidikan Matematika, siti@gmail.com&#10;2209999, Andi Wijaya, Fisika"></textarea>
                             <p id="importPreview" class="text-sm" style="margin-bottom: 0.75rem;">0 baris valid siap diimpor</p>
                             <button id="btnImportMahasiswa" class="btn-primary">
                                 <span class="btn-text-content">Import Mahasiswa</span>

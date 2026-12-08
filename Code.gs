@@ -5,7 +5,6 @@ const CONFIG = {
   ADMIN_EMAIL: 'naufalzahid@upi.edu',
   CS_EMAIL: 'naufalzahid@upi.edu', // Ganti ke email resmi Kurikuratorium FPMIPA sebelum go-live (atau atur via Script Property CS_EMAIL)
   GOOGLE_CLIENT_ID: '859255874202-1valn51bk1t27beab0cmk6ovhcpbhhmi.apps.googleusercontent.com',
-  ALLOWED_DOMAIN: 'upi.edu',
   COOLDOWN_MINUTES: 5,
   MAX_SUBMISSIONS_PER_DAY: 2,
   TIMEZONE: 'Asia/Jakarta'
@@ -66,9 +65,13 @@ function isValidNim(nim) {
   return /^[0-9]+$/.test(String(nim || '').trim());
 }
 
+function isValidEmailFormat(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
+}
+
 /**
- * Verifikasi Google ID Token melalui endpoint tokeninfo Google
- * dan membatasi akses hanya untuk akun @upi.edu yang terverifikasi.
+ * Verifikasi Google ID Token melalui endpoint tokeninfo Google.
+ * Mendukung seluruh domain email Google yang terverifikasi (mis. @upi.edu maupun @gmail.com).
  */
 function verifyGoogleToken(idToken) {
   if (!idToken || typeof idToken !== 'string') {
@@ -107,12 +110,9 @@ function verifyGoogleToken(idToken) {
   }
 
   const email = String(tokenInfo.email || '').trim().toLowerCase();
-  const hostedDomain = String(tokenInfo.hd || '').trim().toLowerCase();
-  const allowedSuffix = '@' + CONFIG.ALLOWED_DOMAIN.toLowerCase();
-
-  if (!email.endsWith(allowedSuffix) || hostedDomain !== CONFIG.ALLOWED_DOMAIN.toLowerCase()) {
-    const err = new Error(`Akses ditolak! Wajib menggunakan akun Google resmi ${allowedSuffix}.`);
-    err.code = 'DOMAIN_ERROR';
+  if (!isValidEmailFormat(email)) {
+    const err = new Error('Alamat email pada token Google tidak valid.');
+    err.code = 'AUTH_ERROR';
     throw err;
   }
 
@@ -211,11 +211,11 @@ function doGet(e) {
       if (targetRow.boundEmail && targetRow.boundEmail !== verifiedUser.email) {
         return jsonResponse({
           status: 'forbidden_nim',
-          message: 'NIM ini sudah terikat dengan akun @upi.edu lain.'
+          message: 'NIM ini sudah terikat dengan akun email Google lain.'
         });
       }
 
-      // Sudah pernah diklaim oleh user ini -> aman untuk auto-fill Nama & Prodi
+      // Hanya izinkan jika verifiedUser.email sudah tercantum di kolom Email_Terikat NIM ini
       if (targetRow.boundEmail === verifiedUser.email) {
         return jsonResponse({
           status: 'success',
@@ -224,11 +224,11 @@ function doGet(e) {
         });
       }
 
-      // Belum diklaim (Email_Terikat kosong) -> JANGAN bocorkan Nama & Prodi
+      // NIM ditemukan tetapi Email_Terikat masih kosong -> JANGAN izinkan auto-claim; arahkan ke Form CS
       return jsonResponse({
-        status: 'unclaimed',
+        status: 'unbound_nim',
         claimed: false,
-        message: 'NIM ditemukan dan belum terikat akun. Pilih atau isi Program Studi Anda untuk verifikasi klaim pertama.'
+        message: 'NIM ditemukan, namun email Anda belum terikat di database. Silakan kirim pengaduan CS di bawah agar Admin memverifikasi dan mengikatkan email Anda.'
       });
     }
 
@@ -333,9 +333,9 @@ function doPost(e) {
 
 /**
  * PENGAJUAN SURAT MAHASISWA:
- * 1. Verifikasi ID Token Google (@upi.edu) - abaikan email dari payload frontend
+ * 1. Verifikasi ID Token Google (semua domain terverifikasi) - abaikan email dari payload frontend
  * 2. LockService untuk mencegah race condition
- * 3. Validasi 1-to-1 kepemilikan NIM & verifikasi Prodi pada klaim pertama
+ * 3. Validasi 1-to-1 kepemilikan NIM berbasis database (hanya izinkan jika Email_Terikat sudah cocok)
  * 4. Rate Limiting: cooldown 5 menit & maksimal 2 kali pengiriman surat per hari per NIM
  * 5. Cek tanggungan & kirim PDF murni ke verifiedUser.email
  */
@@ -384,34 +384,16 @@ function handleStudentSubmission(data) {
     if (targetRow.boundEmail && targetRow.boundEmail !== verifiedEmail) {
       return jsonResponse({
         status: 'forbidden_nim',
-        message: 'Pengajuan Ditolak! NIM ini sudah terikat dengan akun @upi.edu lain.'
+        message: 'Pengajuan Ditolak! NIM ini sudah terikat dengan akun Google lain.'
       });
     }
 
-    // Jika belum diklaim (Email_Terikat kosong), verifikasi Prodi sebelum mengunci Email_Terikat
+    // Tolak jika Email_Terikat masih kosong (wajib melalui verifikasi Admin / CS)
     if (!targetRow.boundEmail) {
-      const submittedProdi = normalizeText(data.prodi);
-      if (!submittedProdi) {
-        return jsonResponse({
-          status: 'error',
-          message: 'Program Studi wajib diisi untuk verifikasi klaim pertama NIM.'
-        });
-      }
-
-      if (submittedProdi !== normalizeText(targetRow.prodi)) {
-        return jsonResponse({
-          status: 'error',
-          message: 'Verifikasi gagal! Program Studi tidak sesuai dengan data akademik NIM tersebut.'
-        });
-      }
-
-      // Pastikan header kolom D adalah Email_Terikat jika masih kosong, lalu kunci email
-      const headerD = String(sheetMahasiswa.getRange(1, 4).getValue() || '').trim();
-      if (!headerD) {
-        sheetMahasiswa.getRange(1, 4).setValue('Email_Terikat');
-      }
-      sheetMahasiswa.getRange(targetRow.rowIndex, 4).setValue(sanitizeSheetCell(verifiedEmail));
-      SpreadsheetApp.flush();
+      return jsonResponse({
+        status: 'unbound_nim',
+        message: 'Pengajuan Ditolak! Email Anda belum terikat pada NIM ini. Silakan ajukan pengaduan CS agar Admin memverifikasi dan mengikatkan email Anda.'
+      });
     }
 
     // 2. Rate Limiting & Anti-Spam (Cooldown 5 menit & Maks 2 pengiriman surat/hari)
@@ -775,7 +757,7 @@ function handleResolveCSTicket(data) {
         `Halo ${cleanNama},\n\n` +
         `Pengaduan Anda terkait NIM tidak terdaftar telah diproses oleh Admin Kurikuratorium FPMIPA.\n` +
         `NIM Anda (${cleanNim} - ${cleanProdi}) kini telah berhasil didaftarkan ke database akademik.\n\n` +
-        `Anda sudah dapat login kembali menggunakan akun @upi.edu Anda dan mengajukan Surat Bebas Kurikuratorium melalui portal web.\n\n` +
+        `Anda sudah dapat login kembali menggunakan akun Google Anda (${cleanEmail}) dan mengajukan Surat Bebas Kurikuratorium melalui portal web.\n\n` +
         `Terima kasih.`;
       MailApp.sendEmail({
         to: cleanEmail,
@@ -795,6 +777,7 @@ function handleResolveCSTicket(data) {
 
 /**
  * IMPORT MASSAL MAHASISWA (CSV / Copy-Paste Excel Tab-Separated)
+ * Format 4 kolom: NIM, Nama, Prodi, Email (Email opsional; deduplikasi 1-to-1 NIM & Email)
  */
 function handleImportMahasiswa(data) {
   requireAdmin(data.idToken);
@@ -817,9 +800,12 @@ function handleImportMahasiswa(data) {
 
     const existingData = sheetMahasiswa.getDataRange().getValues();
     const existingNims = {};
+    const existingEmails = {};
     for (let i = 1; i < existingData.length; i++) {
       const rowNim = String(existingData[i][0] || '').trim();
+      const rowEmail = String(existingData[i][3] || '').trim().toLowerCase();
       if (rowNim) existingNims[rowNim] = true;
+      if (rowEmail) existingEmails[rowEmail] = true;
     }
 
     const lines = rawText.split(/\r?\n/);
@@ -834,27 +820,35 @@ function handleImportMahasiswa(data) {
       const parts = line.indexOf('\t') !== -1 ? line.split('\t') : line.split(',');
       const nim = String(parts[0] || '').trim();
       const nama = String(parts[1] || '').trim();
-      const prodi = String(parts.slice(2).join(',') || '').trim();
+      const prodi = String(parts[2] || '').trim();
+      const email = String(parts[3] || '').trim().toLowerCase();
 
-      // Lewati baris header jika ada (mis. "NIM,Nama,Prodi")
+      // Lewati baris header jika ada (mis. "NIM,Nama,Prodi,Email")
       if (i === 0 && nim.toLowerCase() === 'nim') continue;
 
-      if (!isValidNim(nim) || !nama || !prodi) {
+      if (!isValidNim(nim) || !nama || !prodi || parts.length > 4) {
         invalidCount++;
         continue;
       }
 
-      if (existingNims[nim]) {
+      if (email && !isValidEmailFormat(email)) {
+        invalidCount++;
+        continue;
+      }
+
+      if (existingNims[nim] || (email && existingEmails[email])) {
         duplicateCount++;
         continue;
       }
 
       existingNims[nim] = true;
+      if (email) existingEmails[email] = true;
+
       newRows.push([
         sanitizeSheetCell(nim),
         sanitizeSheetCell(nama),
         sanitizeSheetCell(prodi),
-        ''
+        sanitizeSheetCell(email)
       ]);
     }
 

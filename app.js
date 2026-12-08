@@ -1,10 +1,9 @@
 // === KONFIGURASI ===
 const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyVhhN-cxpHcjNG-YLRvRXkfGtFQe6xMDmyLCl1nO-V5y-Q53Mj-nMPrE5kKwDBLhSu/exec';
-const ALLOWED_DOMAIN = 'upi.edu';
 
 // === STATE ===
 let currentUserData = null; // { name, email, picture, idToken }
-let nimVerificationMode = 'none'; // 'none' | 'claimed' | 'unclaimed' | 'not_found' | 'forbidden'
+let nimVerificationMode = 'none'; // 'none' | 'claimed' | 'unbound' | 'not_found' | 'forbidden'
 let isLookupInFlight = false;
 let isSubmitInFlight = false;
 let isCsSubmitInFlight = false;
@@ -63,14 +62,13 @@ function handleCredentialResponse(response) {
         hideAuthAlert();
         const payload = decodeJwtResponse(response.credential);
         const email = String(payload.email || '').trim().toLowerCase();
-        const hostedDomain = String(payload.hd || '').trim().toLowerCase();
 
-        if (!email.endsWith(`@${ALLOWED_DOMAIN}`) || hostedDomain !== ALLOWED_DOMAIN || !payload.email_verified) {
+        if (!email || !payload.email_verified) {
             if (window.google?.accounts?.id) {
                 google.accounts.id.disableAutoSelect();
             }
             currentUserData = null;
-            showAuthAlert(`Akses ditolak! Harap login menggunakan akun Google resmi @${ALLOWED_DOMAIN}.`, 'error');
+            showAuthAlert('Akses ditolak! Akun Google Anda belum terverifikasi.', 'error');
             return;
         }
 
@@ -123,7 +121,7 @@ function ensureValidStudentSession() {
         return false;
     }
     if (isTokenExpired(currentUserData.idToken)) {
-        forceLogout('Sesi login Google Anda telah kedaluwarsa. Silakan login ulang dengan akun @upi.edu.');
+        forceLogout('Sesi login Google Anda telah kedaluwarsa. Silakan login ulang.');
         return false;
     }
     return true;
@@ -166,7 +164,7 @@ function resetNimFields() {
 
     prodiInput.value = '';
     prodiInput.readOnly = true;
-    prodiInput.placeholder = 'Terisi otomatis / pilih Prodi saat klaim pertama...';
+    prodiInput.placeholder = 'Terisi otomatis setelah verifikasi...';
     prodiHint.textContent = '';
     prodiHint.classList.add('hidden');
 
@@ -249,26 +247,22 @@ async function performNimLookup(force = false) {
             prodiHint.classList.add('hidden');
 
             nimPesan.style.color = 'var(--success-text)';
-            nimPesan.textContent = '✅ Data mahasiswa terverifikasi dan sesuai dengan akun UPI Anda.';
+            nimPesan.textContent = '✅ Data mahasiswa terverifikasi dan sesuai dengan akun Google Anda.';
             submitBtn.disabled = false;
 
-        } else if (result.status === 'unclaimed') {
-            // Klaim pertama: JANGAN bocorkan Nama & Prodi; minta isi/pilih Prodi
-            nimVerificationMode = 'unclaimed';
-            namaGroup.classList.add('hidden');
+        } else if (result.status === 'unbound_nim') {
+            // NIM ada di database tetapi Email_Terikat masih kosong -> arahkan ke Form CS untuk diikat Admin
+            nimVerificationMode = 'unbound';
+            namaGroup.classList.remove('hidden');
             namaInput.value = '';
-            namaInput.required = false;
-
             prodiInput.value = '';
-            prodiInput.readOnly = false;
-            prodiInput.placeholder = 'Pilih atau ketik Program Studi Anda...';
-            prodiHint.textContent = 'Verifikasi klaim pertama: pastikan Program Studi sesuai dengan data akademik Anda sebelum NIM dikunci ke akun ini.';
-            prodiHint.classList.remove('hidden');
+            prodiInput.readOnly = true;
+            prodiHint.classList.add('hidden');
 
             nimPesan.style.color = 'var(--warning-text)';
-            nimPesan.textContent = '🔐 ' + (result.message || 'NIM ditemukan dan belum terikat akun. Silakan verifikasi Program Studi.');
-            submitBtn.disabled = false;
-            prodiInput.focus();
+            nimPesan.textContent = '⚠️ ' + (result.message || 'Email Anda belum terikat pada NIM ini. Silakan lapor lewat form CS di bawah.');
+            submitBtn.disabled = true;
+            showCsForm(nimVal);
 
         } else if (result.status === 'not_found') {
             nimVerificationMode = 'not_found';
@@ -341,24 +335,16 @@ submissionForm.addEventListener('submit', async (e) => {
     if (isSubmitInFlight || isLookupInFlight) return;
 
     const nimVal = nimInput.value.trim();
-    const prodiVal = prodiInput.value.trim();
 
-    if (nimVerificationMode !== 'claimed' && nimVerificationMode !== 'unclaimed') {
-        showAlert('Silakan cek dan pastikan NIM Anda valid terlebih dahulu.', 'error');
-        return;
-    }
-
-    if (nimVerificationMode === 'unclaimed' && !prodiVal) {
-        showAlert('Program Studi wajib diisi untuk verifikasi klaim pertama NIM.', 'error');
-        prodiInput.focus();
+    if (nimVerificationMode !== 'claimed') {
+        showAlert('Silakan cek dan pastikan NIM Anda sudah terverifikasi dan terikat dengan akun Google Anda.', 'error');
         return;
     }
 
     const payload = {
         action: 'submit_form',
         idToken: currentUserData.idToken,
-        nim: nimVal,
-        prodi: prodiVal
+        nim: nimVal
     };
 
     let submissionCompleted = false;
@@ -393,8 +379,8 @@ submissionForm.addEventListener('submit', async (e) => {
             resetNimFields();
         } else if (result.status === 'rate_limited') {
             showAlert('⏳ ' + result.message, 'warning');
-        } else if (result.status === 'not_found') {
-            showAlert(result.message, 'error');
+        } else if (result.status === 'not_found' || result.status === 'unbound_nim') {
+            showAlert(result.message, 'warning');
             showCsForm(nimVal);
             submissionCompleted = true;
             submitBtn.disabled = true;
@@ -406,7 +392,7 @@ submissionForm.addEventListener('submit', async (e) => {
         console.error('Submission Error:', error);
         showAlert(error.message || 'Gagal mengirim permohonan. Pastikan koneksi stabil.', 'error');
     } finally {
-        setLoadingState(false, !submissionCompleted && (nimVerificationMode === 'claimed' || nimVerificationMode === 'unclaimed'));
+        setLoadingState(false, !submissionCompleted && nimVerificationMode === 'claimed');
     }
 });
 

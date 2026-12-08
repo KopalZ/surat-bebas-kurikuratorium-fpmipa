@@ -30,11 +30,11 @@
             <!-- Auth Section -->
             <div id="authSection" class="auth-section">
                 <h2>Akses Terbatas</h2>
-                <p>Silakan masuk menggunakan akun Google resmi <strong>@upi.edu</strong> Anda untuk melanjutkan pengajuan surat.</p>
+                <p>Silakan masuk menggunakan Akun Google Anda yang terdaftar (bisa akun <strong>@upi.edu</strong> maupun email pribadi seperti <strong>@gmail.com</strong> yang terdaftar) untuk melanjutkan pengajuan surat.</p>
                 <div class="google-btn-wrapper">
                     <div id="g_id_onload"
                         data-client_id="859255874202-1valn51bk1t27beab0cmk6ovhcpbhhmi.apps.googleusercontent.com"
-                        data-context="signin" data-ux_mode="popup" data-hd="upi.edu"
+                        data-context="signin" data-ux_mode="popup"
                         data-callback="handleCredentialResponse" data-auto_prompt="false">
                     </div>
                     <div class="g_id_signin" data-type="standard" data-shape="rectangular" data-theme="outline"
@@ -50,7 +50,7 @@
                     <div class="avatar" id="userAvatar"></div>
                     <div>
                         <p class="greeting">Selamat datang,</p>
-                        <p class="user-email" id="userEmailDisplay">user@upi.edu</p>
+                        <p class="user-email" id="userEmailDisplay">user@example.com</p>
                     </div>
                     <button type="button" id="logoutBtn" class="btn-text">Keluar</button>
                 </div>
@@ -77,7 +77,7 @@
                     <div class="form-group" id="prodiGroup">
                         <label for="prodi">Program Studi</label>
                         <input type="text" id="prodi" name="prodi" list="fpmipaProdiList" required
-                            placeholder="Terisi otomatis / pilih Prodi saat klaim pertama..." readonly>
+                            placeholder="Terisi otomatis setelah verifikasi..." readonly>
                         <small id="prodiHint" class="field-hint hidden"></small>
                     </div>
 
@@ -105,16 +105,16 @@
 
                 <div id="alertBox" class="alert hidden"></div>
 
-                <!-- In-App CS Form (Tampil otomatis saat NIM tidak terdaftar) -->
+                <!-- In-App CS Form (Tampil otomatis saat NIM tidak terdaftar atau email belum terikat) -->
                 <div id="csFormSection" class="cs-section hidden">
                     <div class="cs-header">
-                        <h3>Pengaduan NIM Tidak Terdaftar</h3>
-                        <p>Jika NIM Anda belum tercatat di database akademik, kirimkan laporan ke tim CS Kurikuratorium melalui form ini.</p>
+                        <h3>Pengaduan CS (NIM Belum Terdaftar / Email Belum Terikat)</h3>
+                        <p>Jika NIM Anda belum tercatat atau email Anda belum terikat di database akademik, kirimkan laporan ke tim CS Kurikuratorium agar admin memverifikasi dan mengikatkan akun Anda.</p>
                     </div>
 
                     <form id="csForm">
                         <div class="form-group">
-                            <label for="csEmail">Email UPI (Terkunci dari Sesi Login)</label>
+                            <label for="csEmail">Email Google (Terkunci dari Sesi Login)</label>
                             <input type="email" id="csEmail" name="csEmail" readonly required>
                         </div>
 
